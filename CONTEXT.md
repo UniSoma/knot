@@ -79,7 +79,7 @@ _Avoid_: "source" (the code's name for where a view starts, not the view itself)
 ### Ticket lifecycle
 
 **Transition gate**:
-A check a status transition must pass before it is written: the *acceptance gate* on active→terminal (every frontmatter criterion checked) and the *open-children gate* on active→terminal and *→active (no child in a non-terminal status). A gate is *cleared* by satisfying it or *bypassed* with `--force`, and it fires on the transition, not the command — `close`, `start`, `status`, and `update --status` all meet the same gate. Distinct from **Deps**, which block readiness rather than transitions, and from the release verification gates above, which gate merges and releases rather than tickets.
+A check a status transition must pass before it is written: the *acceptance gate* on active→terminal (every frontmatter criterion checked), the *open-children gate* on active→terminal and *→active (no child in a non-terminal status), and the *required-documents gate* on entry into any status the project lists under **Required documents**. A gate is *cleared* by satisfying it or *bypassed* with `--force`, and it fires on the transition, not the command — `close`, `start`, `status`, and `update --status` all meet the same gate. Distinct from **Deps**, which block readiness rather than transitions, and from the release verification gates above, which gate merges and releases rather than tickets.
 _Avoid_: "gates" for what deps do to readiness (say "blocks"); "validation" for a gate (that's `check`, which reads and never blocks a write); "lock".
 
 **Override record**:
@@ -105,8 +105,22 @@ The markdown body is a flat list of sections: every `## ` line opens one, under 
 _Avoid_: "the description" as a synonym for the body (it is one section of it); "subsection" for a sibling `## ` heading (say "section" — the nesting a body has is `###` inside a section).
 
 **Derived section**:
-One of the five sections `knot show` prints that no body holds: `## Acceptance Criteria` comes from the `acceptance` field, `## Blockers` and `## Linked` from `deps` and `links`, and `## Blocking` and `## Children` from other tickets' `deps` and `parent` read backwards. `knot show` synthesizes them at render time, after a blank line and under an HTML comment naming the source field and the flag that writes it; `--json` carries the same five as structured keys and keeps `sections` body-only. A render is therefore not a round trip: the same heading written back into the body is a second copy that drifts from the field the moment the field moves, which is why the write surface refuses the five names and `check` flags the ones already on disk.
+One of the six sections `knot show` prints that no body holds: `## Acceptance Criteria` comes from the `acceptance` field, `## Blockers` and `## Linked` from `deps` and `links`, `## Blocking` and `## Children` from other tickets' `deps` and `parent` read backwards, and `## Documents` from the **Documents** that name the ticket as their owner. `knot show` synthesizes them at render time, after a blank line and under an HTML comment naming the source field and the flag that writes it; `--json` carries the same six as structured keys and keeps `sections` body-only. A render is therefore not a round trip: the same heading written back into the body is a second copy that drifts from the field the moment the field moves, which is why the write surface refuses the five names and `check` flags the ones already on disk.
 _Avoid_: "the acceptance section" for something stored (the checklist is display-only — the criteria live in frontmatter); "computed section" or "inverse section" in prose (both are the code's names, and *inverse* covers only the four graph sections, not the checklist); treating a `show` render as a body you can paste back.
+
+### Ticket documents
+
+**Document**:
+A markdown record — title, **Document type**, body — owned by exactly one ticket, for material too large or too separate to live in the ticket body (a spec, a plan, a design write-up). Ownership is stored only on the document's side, in its own `ticket` field, and read backwards to list a ticket's documents, the way **Children** are read from `parent`; the ticket stores no list, so there is none to drift. A document's id nests its owner's (`kno-01kqa9sh-d7f3k`) so the owner is readable at a glance, but the `ticket` field decides where they disagree. A document has no status and no relationships of its own: it lives and dies with its owner, which cannot be deleted while it owns any without `--cascade`.
+_Avoid_: "attachment" (suggests an arbitrary binary file — a document is always markdown with a type); "doc" as a separate term in prose (fine as shorthand in code and columns); treating a ticket id as a document selector (a bare ticket id never resolves to one of its documents).
+
+**Document type**:
+The kind of a **Document**, drawn from the project's allow-list in `.knot.edn` (`:doc-types`), with a project default when none is given. The allow-list is load-bearing because **Required documents** act on it, not merely a typo guard.
+_Avoid_: "category", "kind" as synonyms; ticket `type` (a separate field with its own allow-list).
+
+**Required documents**:
+The **Document types** a ticket must own before it may enter a given status, set per status in `.knot.edn` (`:required-docs`). Enforced as the *required-documents gate*, one of the **Transition gates**, and bypassable with `--force` like the others.
+_Avoid_: "mandatory attachments"; reading it as a `check` rule (it blocks a transition; `check` never blocks a write).
 
 ## Relationships
 
@@ -114,6 +128,7 @@ _Avoid_: "the acceptance section" for something stored (the checklist is display
 - **Parent** and **Deps** are orthogonal axes. A child may or may not also be a dep of its parent; a dep may or may not also be a child. If a child must finish before the parent's own work proceeds, it goes in the parent's `:deps` *explicitly* — composition does not imply sequencing.
 - An umbrella ticket can legitimately appear in `ready` while it has open **Children**: the umbrella's own work (integration, docs, summary) is what's ready, not the children.
 - **Links** never participate in readiness.
+- A **Document** belongs to exactly one ticket and never participates in readiness; its only effect on a ticket's lifecycle is through **Required documents**.
 
 ## Example dialogue
 
