@@ -1,12 +1,13 @@
 ---
 id: kno-01m6sezsk00q
 title: Bring documents to the Emacs package
-status: open
+status: closed
 type: epic
 priority: 2
 mode: afk
 created: '2026-11-06T22:17:08.960016834Z'
-updated: '2026-11-06T22:17:11.241845510Z'
+updated: '2026-11-06T23:32:42.656885232Z'
+closed: '2026-11-06T23:32:42.656885232Z'
 tags:
 - emacs
 - documents
@@ -126,3 +127,9 @@ Make documents first-class in knot.el, always reached through their owning ticke
 
 - The CLI documents its document JSON shapes, error codes and `info` fields in the bundled skill's JSON reference; treat a live envelope as authoritative where the two disagree.
 - Delivery is four tracer-bullet slices under this umbrella: read path first, then the write path and id-at-point (both depending on it), with listing and gates independent.
+
+## Notes
+
+**2026-11-06T23:32:42.656885232Z**
+
+All four children landed: kno-01m6sf2mppw1 (7a4b348, read documents from the show buffer), kno-01m6sf2n2ymm (8fb293f, open a document from its id), kno-01m6sf2mv245 (101fcb1, add/edit/retitle/delete documents), kno-01m6sf2myj83 (a837edf, DOCS column, refusal popup, gate message naming missing types).
