@@ -1919,15 +1919,24 @@ to a `## Blockers' row."
   "Return the `knot-link-id' text property at point, or nil."
   (get-text-property (point) 'knot-link-id))
 
+(defun knot-show--document-id-at-point ()
+  "Return the `knot-document-id' text property at point, or nil.
+Only a row in `## Documents' counts: a document id linked from
+elsewhere in the buffer returns nil."
+  (and (eq (knot-show--section-at-point) 'documents)
+       (get-text-property (point) 'knot-document-id)))
+
 (defun knot-show-remove-at-point ()
-  "Remove the relationship, AC, or tag at point after confirmation.
+  "Remove the relationship, AC, tag, or document at point after confirmation.
 
 Dispatches on the text properties added during render: a dep row
 in `## Blockers' (`knot-dep-id') triggers `knot undep <this>
 <row>'; a reverse-dep row in `## Blocking' (`knot-rdep-id')
 triggers `knot undep <row> <this>'; a link row in `## Linked'
 \(`knot-link-id') triggers `knot unlink'; an acceptance-criterion
-line (`knot-ac-title') triggers `--remove-ac'.  On the `tags:'
+line (`knot-ac-title') triggers `--remove-ac'; a document line in
+`## Documents' (`knot-document-id') triggers `knot document
+delete' after a y/n naming its type and title.  On the `tags:'
 frontmatter line (`knot-field' == `tags') dispatches to
 `knot-update-remove-tags' for delta removal.  Errors when none of
 those properties is at point."
@@ -1936,6 +1945,7 @@ those properties is at point."
         (rdep-id  (knot-show--rdep-id-at-point))
         (link-id  (knot-show--link-id-at-point))
         (ac       (knot-show--ac-at-point))
+        (doc-id   (knot-show--document-id-at-point))
         (field    (get-text-property (point) 'knot-field))
         (id       (knot-update--ticket-id)))
     (cond
@@ -1958,9 +1968,15 @@ those properties is at point."
       (when (y-or-n-p (format "Remove acceptance criterion %S? " ac))
         (knot-cli-call (list "update" id "--remove-ac" ac))
         (knot--after-mutation)))
+     (doc-id
+      (let ((doc (cl-find-if (lambda (d) (equal doc-id (alist-get 'id d)))
+                             (alist-get 'documents knot-show--data))))
+        (when (y-or-n-p (knot-document--delete-prompt doc))
+          (knot-cli-call (list "document" "delete" doc-id))
+          (knot--after-mutation))))
      (t
       (user-error
-       "knot-show: not on a dep, link, or acceptance criterion line")))))
+       "knot-show: not on a dep, link, document, or acceptance criterion line")))))
 
 (defun knot-show--section-at-point ()
   "Return the `knot-section' text property at point, or nil."
@@ -1980,6 +1996,7 @@ dispatches:
   `blockers'   → `knot-deps-add' (`knot dep <this> <to>')
   `linked'     → `knot-links-add' (`knot link <this> <to>')
   `blocking'   → `knot-show-add-rdep' (`knot dep <to> <this>')
+  `documents'  → `knot-show-add-document' (capture for a new document)
 
 When point is not in any of those fields or sections, pops
 `knot-show-add-transient' so the action can still be chosen."
@@ -1991,6 +2008,7 @@ When point is not in any of those fields or sections, pops
       ('blockers   (call-interactively #'knot-deps-add))
       ('linked     (call-interactively #'knot-links-add))
       ('blocking   (call-interactively #'knot-show-add-rdep))
+      ('documents  (call-interactively #'knot-show-add-document))
       (_           (call-interactively #'knot-show-add-transient)))))
 
 (defun knot-show--step (direction)
@@ -2372,6 +2390,10 @@ ID may be a partial id, resolved by the CLI."
 (defvar-local knot-document--id nil
   "Document id rendered in this `knot-document-mode' buffer.")
 
+(defvar-local knot-document--data nil
+  "Parsed `document show' data rendered in this buffer.
+Nil while the buffer shows the deleted notice.")
+
 (defvar-local knot-document--back-buffer nil
   "Buffer `knot-document-quit' switches to when this buffer is dismissed.
 Set to the buffer the document was opened from.  Nil falls
@@ -2389,6 +2411,9 @@ INFO scopes the buffer to its worktree."
     (keymap-set map "?" #'knot)
     (keymap-set map "g" #'knot-refresh)
     (keymap-set map "q" #'knot-document-quit)
+    (keymap-set map "," #'knot-document-transient)
+    (keymap-set map "e" #'knot-document-edit-body)
+    (keymap-set map "K" #'knot-document-delete)
     (keymap-set map "RET" #'push-button)
     (keymap-set map "TAB" #'forward-button)
     (keymap-set map "<backtab>" #'backward-button)
@@ -2413,6 +2438,7 @@ markdown body.
         (created (alist-get 'created data))
         (updated (alist-get 'updated data))
         (body    (alist-get 'body data)))
+    (setq knot-document--data data)
     (erase-buffer)
     (insert (format "# %s\n\n" (or (alist-get 'title data) "")))
     (insert (format "**type:** %s\n" (or (alist-get 'type data) "-")))
@@ -2431,6 +2457,7 @@ markdown body.
 (defun knot-document--render-deleted (id)
   "Replace the current buffer's contents with a notice that ID was deleted."
   (let ((inhibit-read-only t))
+    (setq knot-document--data nil)
     (erase-buffer)
     (insert (format "# Document deleted\n\nDocument %s no longer exists.\n" id))))
 
@@ -2488,19 +2515,107 @@ to `quit-window'."
   (interactive)
   (knot--quit-to-back-buffer knot-document--back-buffer))
 
+(defun knot-document--current-data ()
+  "Return the document data rendered in this buffer.
+On a buffer showing the deleted notice, fetch the document again,
+so the CLI's refusal surfaces as `user-error'."
+  (unless (derived-mode-p 'knot-document-mode)
+    (user-error "knot-document: not in a knot-document-mode buffer"))
+  (or knot-document--data
+      (knot-cli-call (list "document" "show" knot-document--id))))
+
+(defun knot-document--write (subcommand id doc body)
+  "Run `knot document SUBCOMMAND ID' with DOC's title and type.
+BODY goes on stdin."
+  (knot-cli-call (list "document" subcommand id
+                       "--title" (alist-get 'title doc)
+                       "--type" (alist-get 'type doc))
+                 body))
+
+(defun knot-document--delete-prompt (doc)
+  "Return the y/n prompt for deleting DOC, naming its type and title."
+  (format "Delete %s document %S? "
+          (alist-get 'type doc) (alist-get 'title doc)))
+
+(defun knot-document-edit-body ()
+  "Pop a capture buffer to edit this document's body.
+`C-c C-c' commits via `knot document replace' with the title and
+type this buffer showed when the capture opened, so a retitle or
+retype committed in the meantime is reverted: last write wins."
+  (interactive)
+  (let ((data (knot-document--current-data)))
+    (knot-capture--open knot-document--id 'document-replace
+                        (or (alist-get 'body data) "")
+                        (knot-capture--make-refresh-callback (current-buffer))
+                        data)))
+
+(defun knot-document--replace-field (field value)
+  "Replace this document's FIELD (`title' or `type') with VALUE.
+Re-fetches the document first and sends its current body and other
+field unchanged, so edits made since this buffer rendered survive."
+  (let* ((id knot-document--id)
+         (fresh (knot-cli-call (list "document" "show" id)))
+         (doc (cons (cons field value) fresh)))
+    (knot-document--write "replace" id doc (or (alist-get 'body fresh) ""))
+    (knot--after-mutation)))
+
+(defun knot-document-retitle ()
+  "Prompt for a new title and replace this document's title."
+  (interactive)
+  (let* ((current (alist-get 'title (knot-document--current-data)))
+         (title (read-string "Document title: " current)))
+    (when (string-empty-p (string-trim title))
+      (user-error "knot-document: empty title"))
+    (knot-document--replace-field 'title title)))
+
+(defun knot-document-retype ()
+  "Prompt for a new type and replace this document's type."
+  (interactive)
+  (let ((current (alist-get 'type (knot-document--current-data))))
+    (knot-document--replace-field
+     'type (knot-update--read-allowed (format-prompt "Document type" current)
+                                     'doc_types current))))
+
+(defun knot-document-delete ()
+  "Delete this document after a y/n naming its type and title.
+On success the owning ticket's show buffer replaces this buffer,
+which is killed."
+  (interactive)
+  (let ((data (knot-document--current-data))
+        (doc (current-buffer)))
+    (when (y-or-n-p (knot-document--delete-prompt data))
+      (knot-cli-call (list "document" "delete" knot-document--id))
+      (let ((show (knot-show--open (alist-get 'ticket data))))
+        (kill-buffer doc)
+        (with-current-buffer show
+          (knot--after-mutation))))))
+
+(transient-define-prefix knot-document-transient ()
+  "Retitle, retype, or edit the body of the document in this buffer."
+  ["Document"
+   ("t" "title" knot-document-retitle)
+   ("y" "type"  knot-document-retype)
+   ("e" "body"  knot-document-edit-body)])
+
 
 ;;;; Capture buffers (knot-capture module)
 
 (defvar-local knot-capture--id nil
-  "Ticket id this capture buffer commits to.")
+  "Id this capture buffer commits to.
+The owning ticket's id for `document-add', the document's id for
+`document-replace', and the ticket's id otherwise.")
 
 (defvar-local knot-capture--field nil
   "Symbol naming the field this capture buffer commits to.
-One of `description', `design', `body', or `note'.")
+One of `description', `design', `body', `note', `document-add', or
+`document-replace'.")
+
+(defvar-local knot-capture--document nil
+  "Alist holding the `title' and `type' a document capture commits.")
 
 (defvar-local knot-capture--callback nil
   "Thunk called after a successful commit; nil to skip.
-Used to refresh the originating show buffer.")
+Used to refresh the originating show or document buffer.")
 
 (defconst knot-capture--field->flag
   '((description . "--description")
@@ -2513,7 +2628,9 @@ Note: `note' commits via `knot add-note', not `knot update'.")
   '((description . "edit-description")
     (design      . "edit-design")
     (body        . "edit-body")
-    (note        . "add-note"))
+    (note        . "add-note")
+    (document-add     . "add-document")
+    (document-replace . "edit-document"))
   "Mapping from capture-buffer field symbols to buffer-name labels.")
 
 (defvar knot-capture-mode-map
@@ -2526,12 +2643,13 @@ Note: `note' commits via `knot add-note', not `knot update'.")
 (define-minor-mode knot-capture-mode
   "Minor mode for knot long-form capture buffers.
 
-Carries the target ticket id, field, and post-commit callback as
-buffer-locals.  `C-c C-c' commits the buffer contents to the
-target ticket via `knot update --<field> ...' (or, for the `note'
-field, pipes stdin to `knot add-note <id>').  `C-c C-k' discards
-without writing.  Buffer-contents are passed as a single argv
-element with no shell escaping."
+Carries the target id, field, and post-commit callback as
+buffer-locals.  `C-c C-c' commits the buffer contents: a ticket
+section or body goes as one argv element of `knot update
+--<field>'; a note goes on stdin to `knot add-note', and a
+document body on stdin to `knot document add' or `knot document
+replace'.  No shell is involved.  `C-c C-k' discards without
+writing."
   :lighter " Knot-Capture"
   :keymap knot-capture-mode-map)
 
@@ -2566,19 +2684,21 @@ SECTION is not present."
 (defun knot-capture--make-refresh-callback (origin)
   "Return a thunk that refreshes ORIGIN's project after a capture commit.
 
-ORIGIN is the show buffer the capture was launched from.  The
+ORIGIN is the show or document buffer the capture was launched from.  The
 thunk re-enters ORIGIN (when still live) so the cross-buffer
 walker sees the right `default-directory' / project scope, then
 propagates to every visible knot.el buffer in the same project."
   (lambda ()
     (when (and origin (buffer-live-p origin))
       (with-current-buffer origin
-        (when (derived-mode-p 'knot-show-mode)
+        (when (derived-mode-p 'knot-show-mode 'knot-document-mode)
           (knot--after-mutation))))))
 
-(defun knot-capture--open (id field prefill callback)
+(defun knot-capture--open (id field prefill callback &optional document)
   "Pop a capture buffer for ID/FIELD prefilled with PREFILL.
-CALLBACK is a thunk called after a successful commit."
+CALLBACK is a thunk called after a successful commit.  DOCUMENT, an
+alist, gives the `title' and `type' a document capture commits; the
+header line names them."
   (let* ((info         (knot-info-current))
          (project      (knot-info--project-name info))
          (project-root (knot-info--project-root info))
@@ -2600,17 +2720,22 @@ CALLBACK is a thunk called after a successful commit."
       (knot-capture-mode 1)
       (setq knot-capture--id id
             knot-capture--field field
-            knot-capture--callback callback)
+            knot-capture--callback callback
+            knot-capture--document document)
       (set-buffer-modified-p nil)
       (goto-char (point-min))
       (setq header-line-format
             (format "knot · %s · %s · C-c C-c commit · C-c C-k cancel"
-                    label id)))
+                    label
+                    (if document
+                        (format "%s · %s · %s" id (alist-get 'type document)
+                                (alist-get 'title document))
+                      id))))
     (pop-to-buffer buffer)
     buffer))
 
 (defun knot-capture-commit ()
-  "Commit the current capture buffer to the target ticket."
+  "Commit the current capture buffer to its target ticket or document."
   (interactive)
   (unless knot-capture-mode
     (user-error "knot-capture: not in a knot-capture buffer"))
@@ -2628,6 +2753,9 @@ CALLBACK is a thunk called after a successful commit."
       ((or 'description 'design 'body)
        (let ((flag (alist-get field knot-capture--field->flag)))
          (knot-cli-call (list "update" id flag content))))
+      ((or 'document-add 'document-replace)
+       (knot-document--write (if (eq field 'document-add) "add" "replace")
+                             id knot-capture--document content))
       (_ (user-error "knot-capture: unknown field %S" field)))
     (set-buffer-modified-p nil)
     (let ((buffer (current-buffer)))
@@ -2707,6 +2835,26 @@ to recover."
          (origin (current-buffer)))
     (knot-capture--open id 'note ""
                         (knot-capture--make-refresh-callback origin))))
+
+(defun knot-show-add-document ()
+  "Prompt for a title and type, then pop a capture buffer for a new document.
+The type prompt preselects the project's default document type.
+`C-c C-c' pipes the buffer contents via stdin to `knot document
+add <id> --title ... --type ...'; an empty buffer commits an empty
+document.  A blank title signals `user-error' before the capture
+opens."
+  (interactive)
+  (let* ((id (knot-update--ticket-id))
+         (origin (current-buffer))
+         (title (read-string "Document title: ")))
+    (when (string-empty-p (string-trim title))
+      (user-error "knot-show: empty document title"))
+    (let* ((default (knot-info-defaults 'default_doc_type))
+           (type (knot-update--read-allowed
+                  (format-prompt "Document type" default) 'doc_types default)))
+      (knot-capture--open id 'document-add ""
+                          (knot-capture--make-refresh-callback origin)
+                          `((title . ,title) (type . ,type))))))
 
 (defun knot-show-edit-via-emacsclient ()
   "Escape hatch: shell out to `knot edit <id>' with `EDITOR=emacsclient'.
@@ -3925,7 +4073,8 @@ via `+' inside `## Blocking'."
    ("a" "acceptance criterion" knot-show-add-ac)
    ("d" "dep"                  knot-deps-add)
    ("l" "link"                 knot-links-add)
-   ("t" "tag"                  knot-update-add-tags)])
+   ("t" "tag"                  knot-update-add-tags)
+   ("D" "document"             knot-show-add-document)])
 
 
 ;;;; Deps tree buffer (knot-deps module — JSON tree view)
@@ -4214,7 +4363,7 @@ buffer."
     (knot-show-mode-map . ("," "e" "d" "b" "n" "p" "g"))
     (knot-info-mode-map . ("g"))
     (knot-deps-mode-map . ("g" "n" "p"))
-    (knot-document-mode-map . ("g")))
+    (knot-document-mode-map . ("," "e" "g")))
   "Per-mode stock bindings dropped by `knot-evil-mode' setup.
 Each entry pairs a mode-map symbol with the keys (as
 `kbd'-readable strings) whose mode-map bindings collide with
@@ -4271,6 +4420,8 @@ binding under the evil scheme.")
      ("?"       . knot)
      ("gr"      . knot-refresh)
      ("q"       . knot-document-quit)
+     ("M"       . knot-document-transient)
+     ("K"       . knot-document-delete)
      ("RET"     . push-button)
      ("TAB"     . forward-button)
      ("<backtab>" . backward-button)))

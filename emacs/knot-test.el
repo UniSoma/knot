@@ -73,7 +73,9 @@ space-joined argv, with the JSON envelope printed for it."
   (knot-test--ok `((project . ((name . "demo") (prefix . "ty")
                                (knot_version . "0.15.0")))
                    (paths . ((project_root . ,root)))
-                   (allowed_values . ((terminal_statuses . ["closed"]))))))
+                   (allowed_values . ((terminal_statuses . ["closed"])
+                                      (doc_types . ["spec" "plan" "other"])))
+                   (defaults . ((default_doc_type . "other"))))))
 
 (defun knot-test--show (documents &optional body acceptance)
   "Return the `show' envelope for ticket ty-01aaaaaaaa owning DOCUMENTS.
@@ -85,13 +87,14 @@ BODY and ACCEPTANCE, when given, are the ticket body and criteria."
                    (blockers . []) (blocking . []) (children . []) (linked . [])
                    (documents . ,(vconcat documents)))))
 
-(defun knot-test--document (title)
-  "Return the `document show' envelope for the test document titled TITLE."
+(defun knot-test--document (title &optional type body)
+  "Return the `document show' envelope for the test document titled TITLE.
+TYPE defaults to plan and BODY to one that names ty-01bbbbbbbb."
   (knot-test--ok `((id . ,knot-test--doc-id) (ticket . "ty-01aaaaaaaa")
-                   (title . ,title) (type . "plan")
+                   (title . ,title) (type . ,(or type "plan"))
                    (created . "2026-11-06T22:43:20Z")
                    (updated . "2026-11-06T22:43:20Z")
-                   (body . "Step one, see ty-01bbbbbbbb.\n"))))
+                   (body . ,(or body "Step one, see ty-01bbbbbbbb.\n")))))
 
 (defmacro knot-test--in-project (routes &rest body)
   "Run BODY in a temp project answered by the fake knot ROUTES.
@@ -370,6 +373,254 @@ Returns the show buffer; the document buffer is current."
     (should (derived-mode-p 'knot-document-mode))
     (should-not (seq-find (lambda (call) (member "update" (car call)))
                           (knot-test--calls)))))
+
+(defconst knot-test--writing-routes
+  (append knot-test--owning-routes
+          `(("\"document add\"*" . ,(knot-test--ok '((id . "ty-01aaaaaaaa-dnew1"))))
+            ("\"document replace\"*" . ,(knot-test--ok `((id . ,knot-test--doc-id))))
+            ("\"document delete\"*" . ,(knot-test--ok `((id . ,knot-test--doc-id))))))
+  "Routes for a ticket owning one document, answering every document write.")
+
+(defun knot-test--write-calls ()
+  "Return the fake knot's document add, replace and delete calls."
+  (seq-filter (lambda (call)
+                (and (equal (car (car call)) "document")
+                     (member (cadr (car call)) '("add" "replace" "delete"))))
+              (knot-test--calls)))
+
+(defmacro knot-test--with-prompts (answers &rest body)
+  "Run BODY answering minibuffer prompts from ANSWERS.
+ANSWERS is a plist of `:title', `:type' and `:confirm'.  BODY sees
+`prompts', newest first: (title PROMPT INITIAL), (type PROMPT DEFAULT
+COLLECTION) and (confirm PROMPT).  A type prompt answers its default
+when `:type' is nil."
+  (declare (indent 1))
+  `(let ((prompts nil)
+         (answers (list ,@answers)))
+     (cl-letf (((symbol-function 'read-string)
+                (lambda (prompt &optional initial &rest _)
+                  (push (list 'title prompt initial) prompts)
+                  (plist-get answers :title)))
+               ((symbol-function 'completing-read)
+                (lambda (prompt collection &optional _pred _req _init _hist def &rest _)
+                  (push (list 'type prompt def collection) prompts)
+                  (or (plist-get answers :type) def)))
+               ((symbol-function 'y-or-n-p)
+                (lambda (prompt)
+                  (push (list 'confirm prompt) prompts)
+                  (plist-get answers :confirm))))
+       ,@body)))
+
+(ert-deftest knot-test-plus-on-documents-adds-document-with-body-on-stdin ()
+  (knot-test--in-project knot-test--writing-routes
+    (knot-show "ty-01aaaaaaaa")
+    (goto-char (point-min))
+    (search-forward "## Documents")
+    (knot-test--with-prompts (:title "Rollout v2")
+      (knot-show-add-at-point)
+      ;; Title first, then type with the default document type preselected.
+      (should (equal '(title type) (reverse (mapcar #'car prompts))))
+      (let ((type-prompt (car prompts)))
+        (should (equal "other" (nth 2 type-prompt)))
+        (should (equal '("spec" "plan" "other") (nth 3 type-prompt)))))
+    (should knot-capture-mode)
+    (should (string-match-p "Rollout v2" (format "%s" header-line-format)))
+    (insert "Body with `code` and $vars\n")
+    (knot-capture-commit)
+    (should (equal `((("document" "add" "ty-01aaaaaaaa" "--title" "Rollout v2"
+                       "--type" "other" "--json")
+                      . "Body with `code` and $vars\n"))
+                   (knot-test--write-calls)))))
+
+(ert-deftest knot-test-add-document-empty-body-commits-empty-stdin ()
+  (knot-test--in-project knot-test--writing-routes
+    (knot-show "ty-01aaaaaaaa")
+    (knot-test--with-prompts (:title "Empty" :type "spec")
+      (call-interactively #'knot-show-add-document))
+    (knot-capture-commit)
+    (should (equal `((("document" "add" "ty-01aaaaaaaa" "--title" "Empty"
+                       "--type" "spec" "--json")
+                      . ""))
+                   (knot-test--write-calls)))))
+
+(ert-deftest knot-test-add-document-discard-writes-nothing ()
+  (knot-test--in-project knot-test--writing-routes
+    (knot-show "ty-01aaaaaaaa")
+    (knot-test--with-prompts (:title "Draft")
+      (call-interactively #'knot-show-add-document))
+    (insert "never sent")
+    (knot-capture-discard)
+    (should-not (knot-test--write-calls))))
+
+(ert-deftest knot-test-add-document-blank-title-refused-before-capture ()
+  (knot-test--in-project knot-test--writing-routes
+    (knot-show "ty-01aaaaaaaa")
+    (knot-test--with-prompts (:title "   ")
+      (should-error (call-interactively #'knot-show-add-document)
+                    :type 'user-error)
+      (should-not (assq 'type prompts)))
+    (should-not (seq-find (lambda (buf)
+                            (string-prefix-p "*knot-add-document" (buffer-name buf)))
+                          (buffer-list)))))
+
+(defun knot-test--suffix-command (prefix key)
+  "Return the command bound to KEY in transient PREFIX."
+  (plist-get (nth 2 (transient-get-suffix prefix key)) :command))
+
+(ert-deftest knot-test-add-transient-offers-document ()
+  (should (eq 'knot-show-add-document
+              (knot-test--suffix-command 'knot-show-add-transient "D"))))
+
+(defun knot-test--fresh-document-routes (root title type body)
+  "Return routes for ROOT whose `document show' answers TITLE, TYPE and BODY."
+  (knot-test--routes
+   `(("info*" . ,(knot-test--info root))
+     ("show*" . ,(cdr (assoc "show*" knot-test--writing-routes)))
+     ("\"document show\"*" . ,(knot-test--document title type body))
+     ("\"document replace\"*" . ,(knot-test--ok '((id . "x")))))))
+
+(ert-deftest knot-test-document-e-replaces-with-snapshot-title-and-type ()
+  (knot-test--in-project knot-test--writing-routes
+    (knot-test--open-document)
+    (call-interactively (keymap-lookup nil "e"))
+    (should knot-capture-mode)
+    (should (equal "Step one, see ty-01bbbbbbbb.\n" (buffer-string)))
+    (erase-buffer)
+    (insert "New body\n")
+    ;; A retitle and retype landing after the capture opened are
+    ;; overwritten: the snapshot is sent, not a re-fetch.
+    (knot-test--with-fake-knot
+        (knot-test--fresh-document-routes root "Renamed" "spec" nil)
+      (knot-capture-commit)
+      (should (equal `((("document" "replace" ,knot-test--doc-id "--title" "Rollout"
+                         "--type" "plan" "--json")
+                        . "New body\n"))
+                     (knot-test--write-calls))))))
+
+(ert-deftest knot-test-document-retitle-sends-refetched-body-and-type ()
+  (knot-test--in-project knot-test--writing-routes
+    (knot-test--open-document)
+    (knot-test--with-fake-knot
+        (knot-test--fresh-document-routes root "Rollout" "spec" "Fresh body.\n")
+      (knot-test--with-prompts (:title "Rollout v2")
+        (call-interactively #'knot-document-retitle)
+        (should (equal "Rollout" (nth 2 (car prompts)))))
+      (should (equal `((("document" "replace" ,knot-test--doc-id "--title" "Rollout v2"
+                         "--type" "spec" "--json")
+                        . "Fresh body.\n"))
+                     (knot-test--write-calls))))))
+
+(ert-deftest knot-test-document-retitle-refuses-blank ()
+  (knot-test--in-project knot-test--writing-routes
+    (knot-test--open-document)
+    (knot-test--with-prompts (:title "  ")
+      (should-error (call-interactively #'knot-document-retitle)
+                    :type 'user-error))
+    (should-not (knot-test--write-calls))))
+
+(ert-deftest knot-test-document-retype-sends-refetched-body-and-title ()
+  (knot-test--in-project knot-test--writing-routes
+    (knot-test--open-document)
+    (knot-test--with-fake-knot
+        (knot-test--fresh-document-routes root "Renamed" "plan" "Fresh body.\n")
+      (knot-test--with-prompts (:type "spec")
+        (call-interactively #'knot-document-retype)
+        (should (equal "plan" (nth 2 (car prompts)))))
+      (should (equal `((("document" "replace" ,knot-test--doc-id "--title" "Renamed"
+                         "--type" "spec" "--json")
+                        . "Fresh body.\n"))
+                     (knot-test--write-calls))))))
+
+(ert-deftest knot-test-document-comma-opens-document-transient ()
+  (knot-test--in-project knot-test--writing-routes
+    (knot-test--open-document)
+    (should (eq #'knot-document-transient (keymap-lookup nil ",")))
+    (dolist (case '(("t" . knot-document-retitle)
+                    ("y" . knot-document-retype)
+                    ("e" . knot-document-edit-body)))
+      (should (eq (cdr case)
+                  (knot-test--suffix-command 'knot-document-transient
+                                             (car case)))))))
+
+(ert-deftest knot-test-minus-on-document-line-deletes-after-confirm ()
+  (knot-test--in-project knot-test--writing-routes
+    (knot-show "ty-01aaaaaaaa")
+    (knot-test--goto-document-line "Rollout")
+    (knot-test--with-prompts (:confirm nil)
+      (knot-show-remove-at-point))
+    (should-not (knot-test--write-calls))
+    (knot-test--goto-document-line "Rollout")
+    (knot-test--with-prompts (:confirm t)
+      (knot-show-remove-at-point)
+      (let ((prompt (nth 1 (car prompts))))
+        (should (string-match-p "plan" prompt))
+        (should (string-match-p "Rollout" prompt))))
+    (should (equal `((("document" "delete" ,knot-test--doc-id "--json") . ""))
+                   (knot-test--write-calls)))))
+
+(ert-deftest knot-test-minus-on-document-id-outside-documents-deletes-nothing ()
+  (knot-test--in-project
+      (cons `("show*" . ,(knot-test--show
+                          nil (concat "See " knot-test--doc-id ".")))
+            knot-test--writing-routes)
+    (knot-show "ty-01aaaaaaaa")
+    (goto-char (point-min))
+    (search-forward (concat "See " knot-test--doc-id))
+    (backward-char 2)
+    (knot-test--with-prompts (:confirm t)
+      (should-error (knot-show-remove-at-point) :type 'user-error))
+    (should-not (knot-test--write-calls))))
+
+(ert-deftest knot-test-document-K-deletes-and-returns-to-owner ()
+  (knot-test--in-project knot-test--writing-routes
+    (let* ((show (knot-test--open-document))
+           (doc (current-buffer)))
+      (knot-test--with-prompts (:confirm t)
+        (call-interactively (keymap-lookup nil "K"))
+        (let ((prompt (nth 1 (car prompts))))
+          (should (string-match-p "plan" prompt))
+          (should (string-match-p "Rollout" prompt))))
+      (should (equal `((("document" "delete" ,knot-test--doc-id "--json") . ""))
+                     (knot-test--write-calls)))
+      (should-not (buffer-live-p doc))
+      (should (eq show (current-buffer)))
+      (should (equal "ty-01aaaaaaaa" knot-show--id)))))
+
+(ert-deftest knot-test-document-writes-refused-on-deleted-notice ()
+  (knot-test--in-project knot-test--writing-routes
+    (knot-test--open-document)
+    (knot-test--with-fake-knot
+        (knot-test--routes
+         `(("\"document show\"*" . ,(knot-test--error "doc_not_found"))))
+      (call-interactively #'knot-refresh)
+      (knot-test--with-prompts (:title "x" :confirm t)
+        (dolist (cmd '(knot-document-edit-body knot-document-retitle
+                       knot-document-retype knot-document-delete))
+          (should-error (call-interactively cmd) :type 'user-error)))
+      (should-not (knot-test--write-calls)))))
+
+(ert-deftest knot-test-evil-document-bindings ()
+  (let ((evil-loaded (featurep 'evil))
+        (knot-list-mode-map (copy-keymap knot-list-mode-map))
+        (knot-show-mode-map (copy-keymap knot-show-mode-map))
+        (knot-info-mode-map (copy-keymap knot-info-mode-map))
+        (knot-deps-mode-map (copy-keymap knot-deps-mode-map))
+        (knot-document-mode-map (copy-keymap knot-document-mode-map))
+        (installed nil))
+    (provide 'evil)
+    (unwind-protect
+        (cl-letf (((symbol-function 'evil-define-key*)
+                   (lambda (_state map key def)
+                     (when (eq map knot-document-mode-map)
+                       (push (cons (key-description key) def) installed))))
+                  ((symbol-function 'evil-set-initial-state) #'ignore))
+          (knot-evil--setup))
+      (unless evil-loaded
+        (setq features (delq 'evil features))))
+    (should-not (keymap-lookup knot-document-mode-map ","))
+    (should-not (keymap-lookup knot-document-mode-map "e"))
+    (should (eq 'knot-document-transient (alist-get "M" installed nil nil #'equal)))
+    (should (eq 'knot-document-delete (alist-get "K" installed nil nil #'equal)))))
 
 (ert-deftest knot-test-minimum-cli-version ()
   (should (equal "0.15.0" (default-value 'knot-minimum-cli-version))))

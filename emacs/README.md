@@ -56,6 +56,26 @@ document's markdown body. `RET` on the owner's id opens its show
 buffer, `q` returns to the buffer you came from, `g` refreshes,
 and `?` opens the dispatch.
 
+### Writing documents
+
+- `+` on the `## Documents` section, or `D` in the show buffer's
+  add transient, asks for a title, then a type, with the project's
+  default document type preselected, and opens a capture buffer.
+  `C-c C-c` runs `knot document add` with the buffer on stdin; an
+  empty buffer creates an empty document. `C-c C-k` writes
+  nothing. A blank title is refused before the capture opens.
+- `e` in a document buffer opens its body in a capture buffer.
+  `C-c C-c` runs `knot document replace` with the title and type
+  the buffer showed when the capture opened. The replace undoes a
+  retitle or retype committed in the meantime: last write wins.
+- `,` in a document buffer opens a transient: `t` retitles, `y`
+  retypes, and `e` edits the body. A retitle or retype fetches the
+  document again and sends its current body unchanged.
+- `-` on a document line in the show buffer, or `K` in a document
+  buffer, deletes the document after a y/n naming its type and
+  title. Deleting from the document buffer kills it and shows the
+  owning ticket.
+
 A document buffer shown in a window refreshes after any knot.el
 command that changes its project, as a show buffer does; a buried
 one waits for `g`. When a refresh finds the document deleted, the
@@ -193,6 +213,8 @@ state; `C-c C-c` commits and `C-c C-k` discards regardless of state.
 | `knot-document-mode`   | `RET`        | `push-button`                      |
 |                        | `TAB` / `<backtab>` | navigation                  |
 |                        | `q`          | `knot-document-quit`               |
+|                        | `M`          | `knot-document-transient`          |
+|                        | `K`          | `knot-document-delete`             |
 
 `m` / `u` / `U` add dired-style marks to `knot-list-mode` rows. `m`
 marks the row at point and advances one line; `u` unmarks and
@@ -231,17 +253,19 @@ dispatches to `knot-update-add-tags`. Otherwise it reads the
 `## Acceptance Criteria` → `knot-show-add-ac`, `## Blockers` →
 `knot-deps-add`, `## Linked` → `knot-links-add`, `## Blocking` →
 `knot-show-add-rdep` (adds a ticket that depends on the current
-one). When point is outside any of those four sections and not
-on the `tags:` line, `+` pops `knot-show-add-transient` (`a`
-acceptance, `d` dep, `l` link, `t` tag). The four `+`-aware
-sections are always rendered, with an italic placeholder when
-empty.
+one), `## Documents` → `knot-show-add-document` (see
+[Documents](#documents)). When point is outside any of those five
+sections and not on the `tags:` line, `+` pops
+`knot-show-add-transient` (`a` acceptance, `d` dep, `l` link, `t`
+tag, `D` document). The five `+`-aware sections are always
+rendered, with an italic placeholder when empty.
 
 `-` calls `knot-show-remove-at-point`, the symmetric remover —
 dispatching on the row's text property: the `tags:` line →
 `knot-update-remove-tags`, a `## Blockers` row → `knot undep`, a
 `## Blocking` row → reverse `knot undep`, a `## Linked` row →
-`knot unlink`, an acceptance row → `--remove-ac`. `-` shadows
+`knot unlink`, an acceptance row → `--remove-ac`, a
+`## Documents` line → `knot document delete`. `-` shadows
 evil's `evil-previous-line-first-non-blank` motion in knot-show
 buffers; use `k` for up-line.
 
@@ -270,7 +294,9 @@ long-form suffixes (`e` description, `d` design, `b` body, `n` note)
 are shown only in `knot-show-mode` — drill into a row via `RET` first
 to edit long-form sections. The standalone show-mode bindings for
 `e d b n` are dropped when `knot-evil-mode` is on; they collide with
-evil operators and motions.
+evil operators and motions. In the document buffer the mode drops
+`,` and `e` too, and `M` opens the document transient, whose `e`
+edits the body.
 
 Tags live behind their own top-level `T` transient
 (`knot-tags-transient`), parallel to `D` deps / `L` links: `a`
