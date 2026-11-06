@@ -102,9 +102,9 @@ Resolved via `executable-find' at call time."
   :type 'string
   :group 'knot)
 
-(defcustom knot-minimum-cli-version "0.3.0"
+(defcustom knot-minimum-cli-version "0.15.0"
   "Lowest knot CLI version knot.el is known to work with.
-Slice 8 will warn when the running CLI is older than this value."
+knot.el warns when the running CLI is older."
   :type 'string
   :group 'knot)
 
@@ -335,10 +335,12 @@ on `ok:false' with the envelope's `error.message'."
   (let* ((env (knot-cli-call-envelope args stdin)))
     (if (alist-get 'ok env)
         (alist-get 'data env)
-      (let* ((error-obj (alist-get 'error env))
-             (message (or (alist-get 'message error-obj)
-                          "knot subprocess reported failure")))
-        (user-error "knot: %s" message)))))
+      (knot-cli--signal-failure (alist-get 'error env)))))
+
+(defun knot-cli--signal-failure (error-obj)
+  "Signal `user-error' with ERROR-OBJ's message, from an ok:false envelope."
+  (user-error "knot: %s" (or (alist-get 'message error-obj)
+                             "knot subprocess reported failure")))
 
 (defun knot-cli--parse-envelope (exit output &optional stderr)
   "Parse the knot --json envelope in OUTPUT, given subprocess EXIT code.
@@ -537,11 +539,11 @@ unavailable."
 
 (defun knot-id--button-action (button)
   "Open the show buffer for BUTTON's `knot-id' property.
-When invoked from a `knot-show-mode' buffer, the calling buffer
-is recorded as the destination's back-buffer so `q' walks the
-drill-in chain."
+When invoked from a `knot-show-mode' or `knot-document-mode'
+buffer, the calling buffer is recorded as the destination's
+back-buffer so `q' walks the drill-in chain."
   (let ((id (button-get button 'knot-id))
-        (back (and (derived-mode-p 'knot-show-mode)
+        (back (and (derived-mode-p 'knot-show-mode 'knot-document-mode)
                    (current-buffer))))
     (when (and id (not (string-empty-p id)))
       (knot-show--open id nil nil back))))
@@ -1783,21 +1785,23 @@ ticket ids, and a per-line keymap on acceptance criterion rows.
   (get-text-property (point) 'knot-ac-title))
 
 (defun knot-show-quit ()
-  "Back-button for the show buffer; kills the buffer on exit.
+  "Kill the show buffer and return to its back-buffer.
 
-Switches to `knot-show--back-buffer' when set and live, then
-kills this buffer.  With no back-buffer, falls back to
-`quit-window' with KILL non-nil.  Killing is safe because
+See `knot--quit-to-back-buffer'.  Killing is safe because
 `knot-show--open' re-runs `knot show' and re-renders on every
-visit — there is no buffer-resident state to preserve.
+visit, so there is no buffer-resident state to preserve.
 
 The back-buffer chain is built on entry: opening a show buffer
 from a list row records the list buffer; drilling in via a
 buttonized id records the originating show buffer; `]'/`['
 propagate the existing back-buffer without growing the chain."
   (interactive)
-  (let ((back knot-show--back-buffer)
-        (this (current-buffer)))
+  (knot--quit-to-back-buffer knot-show--back-buffer))
+
+(defun knot--quit-to-back-buffer (back)
+  "Kill the current buffer, switching to BACK when it is live.
+With no live BACK, fall back to `quit-window' with KILL non-nil."
+  (let ((this (current-buffer)))
     (if (and back (buffer-live-p back))
         (progn (pop-to-buffer-same-window back)
                (kill-buffer this))
@@ -1823,13 +1827,14 @@ Symbols match the keys passed to `knot-show--insert-field'.")
 Precedence:
 1. A `knot-id' button at point wins (drills into that ticket).
 2. An acceptance-criterion line at point flips its done state.
-3. Any other button at point is pushed.
-4. A `knot-field' value span (status, type, priority, mode,
+3. A document line at point opens that document.
+4. Any other button at point is pushed.
+5. A `knot-field' value span (status, type, priority, mode,
    assignee, tags, parent) dispatches to the matching
    `knot-update-set-*' command via `knot-show--field->command'.
-5. Otherwise, errors with `nothing actionable at point'.
+6. Otherwise, errors with `nothing actionable at point'.
 
-Step 4 only fires when no button overlaps the value span, so the
+Step 5 only fires when no button overlaps the value span, so the
 parent line's RET still drills into the buttonized id; use `,P'
 to edit parent."
   (interactive)
@@ -1840,6 +1845,9 @@ to edit parent."
       (push-button (point)))
      ((knot-show--ac-at-point)
       (knot-show-flip-ac))
+     ((get-text-property (point) 'knot-document-id)
+      (knot-document--open (get-text-property (point) 'knot-document-id)
+                           (current-buffer)))
      (btn
       (push-button (point)))
      (field
@@ -2167,7 +2175,8 @@ Matches `knot-show--note-header-re'; all other text is untouched."
            (children  (alist-get 'children data))
            (children-total    (alist-get 'children_total data))
            (children-terminal (alist-get 'children_terminal data))
-           (linked    (alist-get 'linked data)))
+           (linked    (alist-get 'linked data))
+           (documents (alist-get 'documents data)))
       (insert (format "# %s\n\n" (or title "")))
       (insert (format "**id:** %s\n" (or id "")))
       (insert "**status:** ")
@@ -2238,8 +2247,47 @@ Matches `knot-show--note-header-re'; all other text is untouched."
          "Children")
        children)
       (knot-show--render-relationship
-       "Linked" linked 'knot-link-id 'linked "_(no linked tickets)_"))
-    (knot-id-buttonize-region (point-min) (point-max))))
+       "Linked" linked 'knot-link-id 'linked "_(no linked tickets)_")
+      ;; A document id starts with its owner's ticket id, which the id
+      ;; regexp would match and turn into a button to the owner, so the
+      ;; Documents section is left out of ticket-id buttonization.
+      (let ((documents-start (point)))
+        (knot-id-buttonize-region (point-min) documents-start)
+        (knot-show--render-documents documents)
+        (add-text-properties documents-start (point)
+                             (list 'knot-section 'documents))))))
+
+(define-button-type 'knot-document
+  'help-echo "RET: open document"
+  'follow-link t
+  'face 'knot-id
+  'action #'knot-document--button-action)
+
+(defun knot-document--button-action (button)
+  "Open the document buffer for BUTTON's `knot-document-id' property.
+The calling buffer is recorded as the document's back-buffer."
+  (knot-document--open (button-get button 'knot-document-id)
+                       (current-buffer)))
+
+(defun knot-show--render-documents (documents)
+  "Insert the `## Documents' section listing DOCUMENTS.
+Each `- <type> · <title> · <id>' line carries the document id in
+its `knot-document-id' property, and the id itself is a
+`knot-document' button."
+  (insert "## Documents\n\n")
+  (if documents
+      (dolist (doc documents)
+        (let ((id (alist-get 'id doc))
+              (line-start (point)))
+          (insert (format "- %s · %s · "
+                          (or (alist-get 'type doc) "")
+                          (or (alist-get 'title doc) "")))
+          (insert-text-button id :type 'knot-document 'knot-document-id id)
+          (insert "\n")
+          (add-text-properties line-start (point)
+                               (list 'knot-document-id id))))
+    (insert "_(no documents)_\n"))
+  (insert "\n"))
 
 (defun knot-show--open (id &optional origin-list-buffer origin-id back-buffer)
   "Open the show buffer for ID, reusing it when one already exists.
@@ -2299,6 +2347,128 @@ Preserves origin-list locals and point (clamped to buffer end)."
 ID may be a partial id, resolved by the CLI."
   (interactive (list (read-string "id: ")))
   (knot-show--open id))
+
+
+;;;; Document buffer (knot-document module)
+
+(defvar-local knot-document--id nil
+  "Document id rendered in this `knot-document-mode' buffer.")
+
+(defvar-local knot-document--back-buffer nil
+  "Buffer `knot-document-quit' switches to when this buffer is dismissed.
+Set to the buffer the document was opened from.  Nil falls
+through to `quit-window'.")
+
+(defun knot-document--buffer-name (project id &optional info)
+  "Return the canonical document buffer name for PROJECT and ID.
+INFO scopes the buffer to its worktree."
+  (format "*knot-document: %s%s · %s*" project
+          (or (knot-info--worktree-suffix info) "") id))
+
+(defvar knot-document-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map special-mode-map)
+    (keymap-set map "?" #'knot)
+    (keymap-set map "g" #'knot-refresh)
+    (keymap-set map "q" #'knot-document-quit)
+    (keymap-set map "RET" #'push-button)
+    (keymap-set map "TAB" #'forward-button)
+    (keymap-set map "<backtab>" #'backward-button)
+    map)
+  "Keymap for `knot-document-mode'.")
+
+(define-derived-mode knot-document-mode markdown-view-mode "Knot-Document"
+  "Major mode for a read-only knot document buffer.
+
+Renders one document from `knot document show --json': a header
+with its title, type, owner, and timestamps, then its
+markdown body.
+
+\\{knot-document-mode-map}"
+  (setq-local truncate-lines nil)
+  (visual-wrap-prefix-mode 1)
+  (setq buffer-read-only t))
+
+(defun knot-document--render (data)
+  "Render DATA (the parsed `document show' data) into the current buffer."
+  (let ((inhibit-read-only t)
+        (created (alist-get 'created data))
+        (updated (alist-get 'updated data))
+        (body    (alist-get 'body data)))
+    (erase-buffer)
+    (insert (format "# %s\n\n" (or (alist-get 'title data) "")))
+    (insert (format "**type:** %s\n" (or (alist-get 'type data) "-")))
+    (insert (format "**ticket:** %s\n" (or (alist-get 'ticket data) "-")))
+    (when created
+      (insert (format "**created:** %s\n" (knot-show--format-instant created))))
+    (when updated
+      (insert (format "**updated:** %s\n" (knot-show--format-instant updated))))
+    (insert "\n")
+    (when (and (stringp body) (not (string-empty-p body)))
+      (insert body)
+      (unless (string-suffix-p "\n" body)
+        (insert "\n")))
+    (knot-id-buttonize-region (point-min) (point-max))))
+
+(defun knot-document--render-deleted (id)
+  "Replace the current buffer's contents with a notice that ID was deleted."
+  (let ((inhibit-read-only t))
+    (erase-buffer)
+    (insert (format "# Document deleted\n\nDocument %s no longer exists.\n" id))))
+
+(defun knot-document--open (id &optional back-buffer)
+  "Open the document buffer for ID, reusing it when one already exists.
+When BACK-BUFFER is live and not the document buffer itself, it is
+recorded as `knot-document--back-buffer' so `q' returns to it.
+Signals `user-error' without creating a buffer when the CLI
+refuses, including when the document does not exist."
+  (let* ((info (knot-info-current))
+         (project-root (knot-info--project-root info))
+         (data (knot-cli-call (list "document" "show" id)))
+         (real-id (or (alist-get 'id data) id))
+         (buffer (get-buffer-create
+                  (knot-document--buffer-name
+                   (knot-info--project-name info) real-id info))))
+    (with-current-buffer buffer
+      (unless (derived-mode-p 'knot-document-mode)
+        (knot-document-mode))
+      (setq-local default-directory
+                  (file-name-as-directory (or project-root default-directory)))
+      (setq knot-document--id real-id)
+      (when (and back-buffer
+                 (buffer-live-p back-buffer)
+                 (not (eq back-buffer buffer)))
+        (setq knot-document--back-buffer back-buffer))
+      (knot-document--render data)
+      (goto-char (point-min)))
+    (pop-to-buffer-same-window buffer)
+    buffer))
+
+(defun knot-document--refresh ()
+  "Re-fetch and re-render the current document buffer, keeping point.
+When the document no longer exists, render a deleted notice in
+place; any other CLI failure signals `user-error'."
+  (unless (derived-mode-p 'knot-document-mode)
+    (user-error "knot-document--refresh: not in a knot-document-mode buffer"))
+  (let* ((env (knot-cli-call-envelope
+               (list "document" "show" knot-document--id)))
+         (error-obj (alist-get 'error env))
+         (pt (point)))
+    (cond
+     ((alist-get 'ok env)
+      (knot-document--render (alist-get 'data env)))
+     ((equal (alist-get 'code error-obj) "doc_not_found")
+      (knot-document--render-deleted knot-document--id))
+     (t
+      (knot-cli--signal-failure error-obj)))
+    (goto-char (min pt (point-max)))))
+
+(defun knot-document-quit ()
+  "Kill the document buffer and return to its back-buffer.
+Switches to `knot-document--back-buffer' when live, else falls back
+to `quit-window'."
+  (interactive)
+  (knot--quit-to-back-buffer knot-document--back-buffer))
 
 
 ;;;; Capture buffers (knot-capture module)
@@ -3926,7 +4096,8 @@ back to `quit-window' otherwise."
 ;;;; Refresh (single-buffer `g' + cross-buffer mutation walker)
 
 (defconst knot--buffer-modes
-  '(knot-list-mode knot-info-mode knot-show-mode knot-deps-mode)
+  '(knot-list-mode knot-info-mode knot-show-mode knot-deps-mode
+    knot-document-mode)
   "Major modes that count as knot.el buffers for refresh propagation.")
 
 (defun knot--buffer-project-root (buffer)
@@ -3955,7 +4126,9 @@ is already invalid for this project; callers handle invalidation."
    ((derived-mode-p 'knot-show-mode)
     (knot-show--refresh))
    ((derived-mode-p 'knot-deps-mode)
-    (knot-deps--refresh))))
+    (knot-deps--refresh))
+   ((derived-mode-p 'knot-document-mode)
+    (knot-document--refresh))))
 
 (defun knot--after-mutation (&optional project-root)
   "Invalidate the info cache and refresh visible knot.el buffers in PROJECT-ROOT.
@@ -3988,7 +4161,8 @@ preserved and point is restored to the previous row id when
 possible.  In `knot-info-mode' the cached info envelope is
 invalidated and the buffer is re-rendered.  In `knot-show-mode'
 the ticket is re-fetched and re-rendered.  In `knot-deps-mode'
-the deps tree is re-fetched and re-rendered.
+the deps tree is re-fetched and re-rendered.  In
+`knot-document-mode' the document is re-fetched and re-rendered.
 
 Does not propagate to other knot.el buffers for the same project;
 cross-buffer refresh is reserved for mutating commands (see
@@ -4021,7 +4195,8 @@ buffer."
   '((knot-list-mode-map . ("l" "r" "b" "c" "F" "," "g"))
     (knot-show-mode-map . ("," "e" "d" "b" "n" "p" "g"))
     (knot-info-mode-map . ("g"))
-    (knot-deps-mode-map . ("g" "n" "p")))
+    (knot-deps-mode-map . ("g" "n" "p"))
+    (knot-document-mode-map . ("g")))
   "Per-mode stock bindings dropped by `knot-evil-mode' setup.
 Each entry pairs a mode-map symbol with the keys (as
 `kbd'-readable strings) whose mode-map bindings collide with
@@ -4073,6 +4248,13 @@ binding under the evil scheme.")
      ("q"       . knot-deps-quit)
      ("f"       . knot-deps-toggle-full)
      ("TAB"     . forward-button)
+     ("<backtab>" . backward-button))
+    (knot-document-mode-map
+     ("?"       . knot)
+     ("gr"      . knot-refresh)
+     ("q"       . knot-document-quit)
+     ("RET"     . push-button)
+     ("TAB"     . forward-button)
      ("<backtab>" . backward-button)))
   "Per-mode bindings installed into evil normal state by `knot-evil-mode'.
 Each entry pairs a mode-map symbol with an alist of KEY → command
@@ -4084,6 +4266,7 @@ state.")
     (knot-show-mode    . normal)
     (knot-info-mode    . normal)
     (knot-deps-mode    . normal)
+    (knot-document-mode . normal)
     (knot-capture-mode . insert))
   "Modes whose evil initial state is set by `knot-evil-mode'.")
 
@@ -4119,11 +4302,11 @@ state.")
   "Opt-in evil bindings for knot.el's read-only buffers.
 
 When enabled, knot.el's `knot-list-mode', `knot-show-mode',
-`knot-info-mode', and `knot-deps-mode' open in evil normal state
-with a Doom/evil-collection-style binding scheme that preserves
-evil motions and operators.  See the `Evil / Doom users' section
-of `emacs/README.md' for the binding table and a paste-ready
-Doom snippet.
+`knot-info-mode', `knot-deps-mode', and `knot-document-mode' open
+in evil normal state with a Doom/evil-collection-style binding
+scheme that preserves evil motions and operators.  See the `Evil /
+Doom users' section of `emacs/README.md' for the binding table and
+a paste-ready Doom snippet.
 
 Activation is destructive in the evil-collection sense — the
 setup function mutates each `knot-*-mode-map' to drop colliding

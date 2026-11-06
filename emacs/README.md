@@ -40,6 +40,25 @@ Suggested global bind:
 (keymap-global-set "C-c k v" #'knot-find-id-at-point)
 ```
 
+## Documents
+
+The show buffer lists the documents a ticket owns in a `## Documents`
+section after `## Linked`, one line per document as
+`- <type> · <title> · <id>`, or `_(no documents)_` when it owns none.
+`RET` on a document line opens a read-only document buffer: the
+title, type, owner, created and updated times, then the
+document's markdown body. `RET` on the owner's id opens its show
+buffer, `q` returns to the buffer you came from, `g` refreshes,
+and `?` opens the dispatch.
+
+A document buffer shown in a window refreshes after any knot.el
+command that changes its project, as a show buffer does; a buried
+one waits for `g`. When a refresh finds the document deleted, the
+buffer shows a notice in place of its contents.
+
+Documents need knot CLI 0.15.0 or later. With an older CLI, knot.el
+warns, and the section always reads `_(no documents)_`.
+
 ## Timestamps
 
 The show buffer renders the `created`, `updated`, and `closed` fields
@@ -166,6 +185,9 @@ state; `C-c C-c` commits and `C-c C-k` discards regardless of state.
 | `knot-deps-mode`       | `TAB` / `<backtab>` | navigation                  |
 |                        | `f`          | `knot-deps-toggle-full`            |
 |                        | `q`          | `knot-deps-quit`                   |
+| `knot-document-mode`   | `RET`        | `push-button`                      |
+|                        | `TAB` / `<backtab>` | navigation                  |
+|                        | `q`          | `knot-document-quit`               |
 
 `m` / `u` / `U` add dired-style marks to `knot-list-mode` rows. `m`
 marks the row at point and advances one line; `u` unmarks and
