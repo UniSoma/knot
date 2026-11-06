@@ -332,16 +332,22 @@ otherwise corrupt the JSON."
 (defun knot-cli-call (args &optional stdin)
   "Run the knot binary with ARGS, return the envelope's `data' field.
 Thin wrapper over `knot-cli-call-envelope' that raises `user-error'
-on `ok:false' with the envelope's `error.message'."
+on `ok:false' through `knot-cli--signal-failure'."
   (let* ((env (knot-cli-call-envelope args stdin)))
     (if (alist-get 'ok env)
         (alist-get 'data env)
       (knot-cli--signal-failure (alist-get 'error env)))))
 
 (defun knot-cli--signal-failure (error-obj)
-  "Signal `user-error' with ERROR-OBJ's message, from an ok:false envelope."
-  (user-error "knot: %s" (or (alist-get 'message error-obj)
-                             "knot subprocess reported failure")))
+  "Signal `user-error' with ERROR-OBJ's message, from an ok:false envelope.
+A `missing_required_docs' refusal also names the missing document
+types, which its message only counts."
+  (let ((msg (or (alist-get 'message error-obj)
+                 "knot subprocess reported failure")))
+    (if (equal (alist-get 'code error-obj) "missing_required_docs")
+        (user-error "knot: %s: %s" msg
+                    (string-join (alist-get 'missing_doc_types error-obj) ", "))
+      (user-error "knot: %s" msg))))
 
 (defun knot-cli--parse-envelope (exit output &optional stderr)
   "Parse the knot --json envelope in OUTPUT, given subprocess EXIT code.
@@ -1041,6 +1047,27 @@ and records the list buffer as the destination's back-buffer
       (user-error "knot-list: no ticket on this line"))
     (knot-show--open id (current-buffer) id (current-buffer))))
 
+(defun knot-list--format (docs-width)
+  "Return the list buffer's `tabulated-list-format'.
+DOCS-WIDTH, when non-nil, adds an unsortable DOCS column of that
+width after CHLD."
+  (vconcat
+   '(("CC"        4 t)
+     ("ID"       17 t)
+     ("Status"   13 t)
+     ("Pri"       4 t :right-align t)
+     ("Mode"      5 t)
+     ("Type"      9 t)
+     ("Assignee" 10 t)
+     ("Age"       5 t)
+     ("AC"        5 t)
+     ("CHLD"      5 t))
+   (when docs-width
+     (list (list "DOCS" docs-width nil)))
+   '(("LEV"       4 t :right-align t)
+     ("CPL"       4 t :right-align t)
+     ("Title"     0 t))))
+
 (define-derived-mode knot-list-mode tabulated-list-mode "Knot-List"
   "Major mode for the knot list buffer.
 
@@ -1050,20 +1077,7 @@ blocked / closed views (see `knot-list--view').  `l', `r', `b',
 clears active filters; `o' opens the sort transient; `g' re-fetches.
 
 \\{knot-list-mode-map}"
-  (setq tabulated-list-format
-        [("CC"        4 t)
-         ("ID"       17 t)
-         ("Status"   13 t)
-         ("Pri"       4 t :right-align t)
-         ("Mode"      5 t)
-         ("Type"      9 t)
-         ("Assignee" 10 t)
-         ("Age"       5 t)
-         ("AC"        5 t)
-         ("CHLD"      5 t)
-         ("LEV"       4 t :right-align t)
-         ("CPL"       4 t :right-align t)
-         ("Title"     0 t)])
+  (setq tabulated-list-format (knot-list--format nil))
   (setq tabulated-list-padding 1)
   ;; `tabulated-list-sort-key' is set per-render from
   ;; `knot-list--effective-sort'; leaving it nil here avoids a
@@ -1119,10 +1133,22 @@ the `S' case."
   (unless (derived-mode-p 'knot-list-mode)
     (user-error "knot-list--rerender: not in a knot-list-mode buffer"))
   (let* ((sorted (knot-list--apply-sort knot-list--rows))
-         (eff (knot-list--effective-sort)))
-    (setq tabulated-list-entries (mapcar #'knot-list--row sorted))
+         (eff (knot-list--effective-sort))
+         (docs (seq-some (lambda (row) (alist-get 'doc_types row))
+                         knot-list--rows)))
+    (setq tabulated-list-entries
+          (mapcar (lambda (row) (knot-list--row row docs)) sorted))
     (setq tabulated-list-sort-key (knot-list--sort->table-key eff))
     (setq knot-list--last-table-sort-key tabulated-list-sort-key)
+    ;; DOCS shows only while some row owns a document, as in the CLI.
+    (setq tabulated-list-format
+          (knot-list--format
+           (and docs
+                (apply #'max (length "DOCS")
+                       (mapcar (lambda (row)
+                                 (length (knot-list--docs-cell row)))
+                               knot-list--rows)))))
+    (tabulated-list-init-header)
     (tabulated-list-print t)
     (knot-list--repaint-marks)))
 
@@ -1277,8 +1303,9 @@ is conceptually different across views."
   (interactive)
   (knot-list--open 'closed))
 
-(defun knot-list--row (row)
-  "Build a tabulated-list entry from a single ROW alist."
+(defun knot-list--row (row &optional docs)
+  "Build a tabulated-list entry from a single ROW alist.
+DOCS non-nil adds the DOCS cell after CHLD."
   (let* ((id        (or (alist-get 'id row) ""))
          (title     (or (alist-get 'title row) ""))
          (status    (alist-get 'status row))
@@ -1290,19 +1317,28 @@ is conceptually different across views."
          (ac-cell   (knot-list--ac-cell row))
          (chld-cell (knot-list--chld-cell row)))
     (list id
-          (vector (knot-list--metric-cell row 'cc)
-                  (knot-format-propertize id 'knot-id)
-                  (knot-format-status status)
-                  (knot-format-priority priority)
-                  (knot-format-mode mode)
-                  (knot-format-type type)
-                  assignee
-                  age-cell
-                  ac-cell
-                  chld-cell
-                  (knot-list--metric-cell row 'leverage)
-                  (knot-list--metric-cell row 'coupling)
-                  title))))
+          (vconcat
+           (list (knot-list--metric-cell row 'cc)
+                 (knot-format-propertize id 'knot-id)
+                 (knot-format-status status)
+                 (knot-format-priority priority)
+                 (knot-format-mode mode)
+                 (knot-format-type type)
+                 assignee
+                 age-cell
+                 ac-cell
+                 chld-cell)
+           (when docs
+             (list (knot-list--docs-cell row)))
+           (list (knot-list--metric-cell row 'leverage)
+                 (knot-list--metric-cell row 'coupling)
+                 title)))))
+
+(defun knot-list--docs-cell (row)
+  "Return the DOCS column text for ROW.
+ROW's `doc_types' joined by commas, or \"-\" when it owns none."
+  (let ((types (alist-get 'doc_types row)))
+    (if types (string-join types ",") "-")))
 
 (defun knot-list--ac-cell (row)
   "Return the AC column text for ROW.
@@ -3639,20 +3675,22 @@ Drops into the new ticket's show buffer with point on `## Description'."
 ;; resolved via `knot-deps--context-id' (same rule: show buffer uses its
 ;; ticket id; list buffer uses the row at point).  `knot close' prompts
 ;; for a summary.  CLI gate envelopes (`acceptance_incomplete' on close,
-;; `open_children' on start or close) surface via `knot-cli--parse' as
-;; a `user-error' carrying the envelope's message field; bypassing a
-;; gate requires `--force' from the shell.
+;; `open_children' and `missing_required_docs' on start or close)
+;; surface via `knot-cli-call' as a `user-error' carrying the
+;; envelope's message, to which `missing_required_docs' appends the
+;; missing document types; bypassing a gate requires `--force' from
+;; the shell.
 
 ;;;###autoload
 (defun knot-start ()
   "Transition the contextual ticket via `knot start <id>'.
 Context id comes from the show buffer's `knot-show--id' or the
 tabulated-list row at point.  When the open-children gate fires
-(the umbrella has a non-terminal child), the CLI envelope's
-message surfaces as a `user-error' in the minibuffer (via
-`knot-cli-call'); buffer state is unchanged.  Refresh propagates
-to every visible knot.el buffer for this project via
-`knot--after-mutation'."
+\(the umbrella has a non-terminal child) or the required-documents
+gate fires, the CLI's refusal surfaces as a `user-error' in the
+minibuffer (see `knot-cli--signal-failure'); buffer state is
+unchanged.  Refresh propagates to every visible knot.el buffer for
+this project via `knot--after-mutation'."
   (interactive)
   (let ((id (knot-deps--context-id)))
     (knot-cli-call (list "start" id))
@@ -3662,10 +3700,10 @@ to every visible knot.el buffer for this project via
 (defun knot-close ()
   "Prompt for a closing summary and close the contextual ticket.
 Calls `knot close <id> --summary \"...\"' and refreshes.  When the
-acceptance or open-children gate fires, the CLI envelope's
-message surfaces as a `user-error' in the minibuffer (via
-`knot-cli-call'); buffer state is unchanged.  Refresh propagates
-to every visible knot.el buffer for this project via
+acceptance, open-children or required-documents gate fires, the
+CLI's refusal surfaces as a `user-error' in the minibuffer (see
+`knot-cli--signal-failure'); buffer state is unchanged.  Refresh
+propagates to every visible knot.el buffer for this project via
 `knot--after-mutation'."
   (interactive)
   (let* ((id (knot-deps--context-id))
@@ -3680,8 +3718,8 @@ to every visible knot.el buffer for this project via
 ;; (row at point in list, `knot-show--id' in show).  Two-step flow
 ;; mirrors the CLI's bare-default + `--cascade' opt-in (ADR-0008): a
 ;; y/n confirm runs bare `knot delete'; on `has_incoming_refs'
-;; refusal, a popup surfaces the referrer list with buttonized ids
-;; and a second y/n offers `--cascade'.
+;; refusal, a popup surfaces the referrers and owned documents with
+;; buttonized ids and a second y/n offers `--cascade'.
 
 (defconst knot-delete--prompt-title-width 60
   "Max characters of the title shown in the bare delete confirmation prompt.")
@@ -3721,10 +3759,23 @@ locally (the prompt then degrades to id-only)."
                title knot-delete--prompt-title-width nil nil "…"))
     (format "Delete %s? " id)))
 
-(defun knot-delete--cascade-prompt (id n)
-  "Return the y/n cascade-confirmation string for ID and N referrers."
-  (format "%s has %d referrer%s.  Cascade delete? "
-          id n (if (= n 1) "" "s")))
+(defun knot-delete--count-phrase (n noun)
+  "Return N followed by NOUN, pluralized, or nil when N is zero."
+  (when (> n 0)
+    (format "%d %s%s" n noun (if (= n 1) "" "s"))))
+
+(defun knot-delete--cascade-prompt (id error-obj)
+  "Return the y/n cascade-confirmation string for ID.
+ERROR-OBJ is the `has_incoming_refs' refusal.  The prompt counts
+its referrers and documents, leaving out a zero count."
+  (format "%s has %s.  Cascade delete? "
+          id (string-join
+              (delq nil
+                    (list (knot-delete--count-phrase
+                           (length (alist-get 'referrers error-obj)) "referrer")
+                          (knot-delete--count-phrase
+                           (length (alist-get 'documents error-obj)) "document")))
+              " and ")))
 
 (defun knot-delete--kill-show-buffers (id)
   "Kill every `knot-show-mode' buffer rendering ID, restoring back-buffers.
@@ -3757,40 +3808,49 @@ so the user lands back on the originating list / show buffer."
   "Keymap for `knot-delete-refusal-mode'.")
 
 (define-derived-mode knot-delete-refusal-mode special-mode "Knot-Delete-Refusal"
-  "Read-only popup enumerating referrers that blocked a `knot-delete'.
+  "Read-only popup enumerating what blocked a `knot-delete'.
 
-Each row carries one referrer id (buttonized) followed by the
-`(:field)' that points at the target.  `RET' on the id opens
-that ticket's show buffer; `q' dismisses the popup.
+Under the CLI's refusal message, a Referrers group lists each
+referrer id (buttonized) followed by the `(:field)' that points at
+the target, and a Documents group lists each owned document id
+\(buttonized).  `RET' on an id opens its buffer; `q' dismisses the
+popup.
 
 \\{knot-delete-refusal-mode-map}"
   (setq buffer-read-only t)
   (setq-local truncate-lines nil))
 
-(defun knot-delete--render-refusal (buffer id referrers)
-  "Render REFERRERS into BUFFER for ID."
+(defun knot-delete--render-refusal (buffer error-obj)
+  "Render the `has_incoming_refs' ERROR-OBJ into BUFFER.
+Each of the Referrers and Documents groups appears only when non-empty."
   (with-current-buffer buffer
-    (let ((inhibit-read-only t))
+    (let ((inhibit-read-only t)
+          (referrers (alist-get 'referrers error-obj))
+          (documents (alist-get 'documents error-obj)))
       (erase-buffer)
-      (insert (format "knot delete %s refused — %d referrer%s:\n\n"
-                      id
-                      (length referrers)
-                      (if (= (length referrers) 1) "" "s")))
-      (dolist (r referrers)
-        (let ((rid (alist-get 'id r))
-              (field (alist-get 'field r)))
-          (insert (format "%s  (:%s)\n" (or rid "") (or field "")))))
+      (insert (or (alist-get 'message error-obj) "knot delete refused") "\n")
+      (when referrers
+        (insert "\nReferrers:\n")
+        (dolist (r referrers)
+          (insert (format "%s  (:%s)\n"
+                          (or (alist-get 'id r) "")
+                          (or (alist-get 'field r) "")))))
+      (when documents
+        (insert "\nDocuments:\n")
+        (dolist (doc-id documents)
+          (insert doc-id "\n")))
       (knot-id-buttonize-region (point-min) (point-max))
       (goto-char (point-min)))))
 
-(defun knot-delete--open-refusal-popup (id referrers)
-  "Open (or refresh) the refusal popup for ID with REFERRERS; return its buffer."
+(defun knot-delete--open-refusal-popup (id error-obj)
+  "Open (or refresh) the refusal popup for ID from ERROR-OBJ.
+Return its buffer."
   (let* ((buf-name (knot-delete--refusal-buffer-name id))
          (buf (get-buffer-create buf-name)))
     (with-current-buffer buf
       (unless (derived-mode-p 'knot-delete-refusal-mode)
         (knot-delete-refusal-mode))
-      (knot-delete--render-refusal buf id referrers))
+      (knot-delete--render-refusal buf error-obj))
     (pop-to-buffer buf)
     buf))
 
@@ -3829,9 +3889,8 @@ codes fall through to the standard `user-error' surface."
         (msg  (alist-get 'message error-obj)))
     (unless (equal code "has_incoming_refs")
       (user-error "knot: %s" (or msg "delete failed")))
-    (let* ((referrers (alist-get 'referrers error-obj))
-           (buf (knot-delete--open-refusal-popup id referrers)))
-      (when (y-or-n-p (knot-delete--cascade-prompt id (length referrers)))
+    (let ((buf (knot-delete--open-refusal-popup id error-obj)))
+      (when (y-or-n-p (knot-delete--cascade-prompt id error-obj))
         (kill-buffer buf)
         (knot-delete--cascade id)))))
 
@@ -3841,10 +3900,10 @@ codes fall through to the standard `user-error' surface."
 
 Two-step destructive flow.  A y/n confirm runs bare `knot delete';
 on `has_incoming_refs' refusal a popup buffer (in
-`knot-delete-refusal-mode') surfaces the referrer list with
-buttonized ids and a second y/n offers `--cascade'.  Cascade `n'
-leaves the popup open so the user can inspect / edit referrers
-and re-invoke `K'.
+`knot-delete-refusal-mode') surfaces the referrers and owned
+documents with buttonized ids and a second y/n offers `--cascade'.
+Cascade `n' leaves the popup open so the user can inspect / edit a
+referrer or document and re-invoke `K'.
 
 Context id comes from the show buffer's `knot-show--id' or the
 tabulated-list row at point.  Marks in `knot-list-mode' are

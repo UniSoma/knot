@@ -274,13 +274,15 @@ buffers; use `k` for up-line.
 `knot-show--id` in show — marks are ignored, mirroring `s` / `x`).
 A y/n confirm runs bare `knot delete`; on a `has_incoming_refs`
 refusal a popup buffer (`*knot-delete: <id>*` in
-`knot-delete-refusal-mode`) lists referrers as `<id>  (:field)`
-with buttonized ids, and a second y/n offers `--cascade`. Cascade
-`n` leaves the popup open so the user can `RET` into a referrer,
-edit it, and re-invoke `K`; `q` dismisses the popup. On success
-the deleted ticket's show buffer (if any) is killed — windows
-restore via the back-buffer chain — and visible list buffers
-refresh.
+`knot-delete-refusal-mode`) opens with the CLI's refusal message,
+then lists referrers as `<id>  (:field)` and the ticket's
+documents one id per line, each group only when non-empty, with
+buttonized ids. A second y/n, counting both, offers `--cascade`.
+Cascade `n` leaves the popup open so the user can `RET` into a
+referrer or document, edit it, and re-invoke `K`; `q` dismisses
+the popup. On success the deleted ticket's show buffer (if any) is
+killed, its windows restoring via the back-buffer chain, and visible
+list buffers refresh.
 
 RET on the `tags:` line still invokes the full `knot-update-set-tags`
 replace via `knot-show--field->command`; use `+` / `-` for deltas
@@ -348,6 +350,16 @@ connected components: rows sharing an ordinal belong to the same
 island, largest component first. Singletons render `-`. Unlike the
 CLI — which hides the column when every row is a singleton — knot.el
 always shows it, matching the `CHLD`/`LEV`/`CPL` convention.
+
+The `DOCS` column, between `CHLD` and `LEV`, names the document
+types each row owns, comma-joined, and `-` on a row that owns none.
+Unlike `CC`, `CHLD`, `LEV` and `CPL`, it appears only when some row
+in the view owns a document, as in the CLI. It is not sortable.
+
+A `knot start` or `knot close` refused because the ticket lacks a
+document type the project requires for the target status
+(`:required-docs`) shows the CLI's message followed by the missing
+types, e.g. `knot: 1 required document type missing: spec`.
 
 ### Doom Emacs
 

@@ -622,6 +622,125 @@ when `:type' is nil."
     (should (eq 'knot-document-transient (alist-get "M" installed nil nil #'equal)))
     (should (eq 'knot-document-delete (alist-get "K" installed nil nil #'equal)))))
 
+(defun knot-test--list-row (id &optional doc-types)
+  "Return a `list' row for ID, carrying DOC-TYPES when given."
+  `((id . ,id) (title . "T") (status . "open") (priority . 2)
+    (mode . "afk") (type . "task") (acceptance . [])
+    ,@(when doc-types `((doc_types . ,(vconcat doc-types))))))
+
+(defun knot-test--column-names ()
+  "Return the current list buffer's column names."
+  (mapcar #'car tabulated-list-format))
+
+(ert-deftest knot-test-list-hides-docs-column-when-no-row-owns-documents ()
+  (knot-test--in-project
+      `(("list*" . ,(knot-test--ok (vector (knot-test--list-row "ty-01aaaaaaaa")))))
+    (knot-list)
+    (should-not (member "DOCS" (knot-test--column-names)))
+    (should (equal '("ty-01aaaaaaaa") (mapcar #'car tabulated-list-entries)))))
+
+(ert-deftest knot-test-list-shows-docs-column-when-a-row-owns-documents ()
+  (knot-test--in-project
+      `(("list*" . ,(knot-test--ok
+                     (vector (knot-test--list-row "ty-01aaaaaaaa" '("plan" "spec"))
+                             (knot-test--list-row "ty-01bbbbbbbb")))))
+    (knot-list)
+    (let* ((names (knot-test--column-names))
+           (idx (cl-position "DOCS" names :test #'string=))
+           (col (aref tabulated-list-format idx)))
+      (should (equal '("CHLD" "DOCS" "LEV")
+                     (seq-subseq names (1- idx) (+ idx 2))))
+      (should-not (nth 2 col))
+      (should (<= (length "plan,spec") (nth 1 col)))
+      (let ((cells (mapcar (lambda (entry) (aref (cadr entry) idx))
+                           tabulated-list-entries)))
+        (should (equal '("plan,spec" "-") cells))))
+    ;; A later render whose rows own nothing drops the column again.
+    (knot-test--with-fake-knot
+        (knot-test--routes
+         `(("list*" . ,(knot-test--ok (vector (knot-test--list-row "ty-01aaaaaaaa"))))))
+      (knot-list--render)
+      (should-not (member "DOCS" (knot-test--column-names))))))
+
+(defun knot-test--refusal-envelope (message referrers documents)
+  "Return a `has_incoming_refs' failure envelope with MESSAGE.
+REFERRERS and DOCUMENTS fill the error's arrays."
+  (json-encode `((schema_version . 1) (ok . :json-false)
+                 (error . ((code . "has_incoming_refs") (message . ,message)
+                           (referrers . ,(vconcat referrers))
+                           (documents . ,(vconcat documents)))))))
+
+(defmacro knot-test--deleting (envelope &rest body)
+  "Run `knot-delete' on ty-01aaaaaaaa refused with ENVELOPE, declining cascade.
+BODY runs after, seeing `prompts', the y/n prompts newest first."
+  (declare (indent 1))
+  `(knot-test--in-project
+       (list (cons "show*" (knot-test--show nil))
+             (cons "delete*" ,envelope))
+     (knot-show "ty-01aaaaaaaa")
+     (let ((prompts nil)
+           (answers (list t nil)))
+       (cl-letf (((symbol-function 'y-or-n-p)
+                  (lambda (prompt) (push prompt prompts) (pop answers))))
+         (knot-delete))
+       ,@body)))
+
+(ert-deftest knot-test-delete-refused-by-documents-only ()
+  (knot-test--deleting
+      (knot-test--refusal-envelope
+       "1 attached document prevents deletion of ty-01aaaaaaaa"
+       nil (list knot-test--doc-id))
+    (should (equal "ty-01aaaaaaaa has 1 document.  Cascade delete? "
+                   (car prompts)))
+    (with-current-buffer "*knot-delete: ty-01aaaaaaaa*"
+      (let ((text (buffer-string)))
+        (should (string-prefix-p
+                 "1 attached document prevents deletion of ty-01aaaaaaaa\n"
+                 text))
+        (should-not (string-match-p "referrer" text))
+        (should-not (string-match-p "Referrers" text))
+        (should (string-match-p "^Documents:\n" text)))
+      (goto-char (point-min))
+      (search-forward knot-test--doc-id)
+      (should (eq 'knot-document
+                  (button-type (button-at (match-beginning 0))))))))
+
+(ert-deftest knot-test-delete-refusal-groups-referrers-and-documents ()
+  (knot-test--deleting
+      (knot-test--refusal-envelope
+       "ty-01aaaaaaaa is referenced"
+       '(((id . "ty-01bbbbbbbb") (field . "deps"))
+         ((id . "ty-01cccccccc") (field . "links")))
+       (list knot-test--doc-id))
+    (should (equal "ty-01aaaaaaaa has 2 referrers and 1 document.  Cascade delete? "
+                   (car prompts)))
+    (with-current-buffer "*knot-delete: ty-01aaaaaaaa*"
+      (should (string-match-p
+               (concat "\\`ty-01aaaaaaaa is referenced\n\n"
+                       "Referrers:\nty-01bbbbbbbb  (:deps)\nty-01cccccccc  (:links)\n\n"
+                       "Documents:\n" knot-test--doc-id "\n")
+               (buffer-string))))))
+
+(ert-deftest knot-test-missing-required-docs-names-missing-types ()
+  (knot-test--in-project
+      `(("show*" . ,(knot-test--show nil))
+        ("start*" . ,(json-encode
+                      '((schema_version . 1) (ok . :json-false)
+                        (error . ((code . "missing_required_docs")
+                                  (message . "2 required document types missing")
+                                  (missing_doc_types . ["spec" "plan"])
+                                  (target . "in_progress")))))))
+    (knot-show "ty-01aaaaaaaa")
+    (should (equal "knot: 2 required document types missing: spec, plan"
+                   (cadr (should-error (knot-start) :type 'user-error))))))
+
+(ert-deftest knot-test-other-errors-keep-the-cli-message ()
+  (knot-test--with-fake-knot
+      (knot-test--routes `(("start*" . ,(knot-test--error "open_children"))))
+    (should (equal "knot: open_children message"
+                   (cadr (should-error (knot-cli-call '("start" "x"))
+                                       :type 'user-error))))))
+
 (ert-deftest knot-test-minimum-cli-version ()
   (should (equal "0.15.0" (default-value 'knot-minimum-cli-version))))
 
