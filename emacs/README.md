@@ -26,13 +26,18 @@ the project root resolved by `knot info --json`.
 `knot-find-id-at-point` opens the show buffer for the ticket id
 under point from any buffer — prose notes, source comments, magit
 log, dired, anywhere the project's id shape (`<prefix>-01<base32>`)
-appears as plain text. Point may be on or adjacent to the id, like
-`find-file-at-point`. Partial ids resolve via the CLI's partial-id
-contract. `q` in the resulting show buffer returns to the call
-site, including when the show buffer already existed from an
-earlier session. With no id at point the command signals
-`user-error "No knot id at point"` rather than prompting — use
-`M-x knot-show` (or `?` → `s`) for the prompt path.
+appears as plain text. A document id (`<ticket id>-d<suffix>`, such
+as `kno-01abc-dxahg`) opens its document buffer instead. The shape
+alone decides, so a document id that names no document reports the
+CLI's refusal. The same shapes are buttons in the show, document and
+delete-refusal buffers, so a document id written in a ticket body, a
+note or another document opens the document. Point may be on or
+adjacent to the id, like `find-file-at-point`. Partial ids of both
+shapes resolve via the CLI's partial-id contract. `q` in the
+resulting buffer returns to the call site, including when that
+buffer already existed from an earlier session. With no id at point
+the command signals `user-error "No knot id at point"` rather than
+prompting — use `M-x knot-show` (or `?` → `s`) for the prompt path.
 
 Suggested global bind:
 

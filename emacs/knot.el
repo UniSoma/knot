@@ -27,7 +27,8 @@
 ;; views (`l' / `r' / `b' / `c'), with a filter transient on `f'
 ;; covering --mode / --type / --status / --tag / --assignee / --limit
 ;; / --acceptance-complete and `g' as the manual refresh, a
-;; markdown-view-mode show buffer with buttonized ticket ids, AC-line
+;; markdown-view-mode show buffer with buttonized ticket and
+;; document ids, AC-line
 ;; RET flipping done/undone, +/a / -/k for AC add/remove, ]/[ for
 ;; next/previous in the originating list buffer, a multi-level
 ;; back-button on `q' that walks the entry chain across drill-ins,
@@ -205,7 +206,7 @@ non-active/non-terminal statuses)."
 
 (defface knot-id
   '((t :inherit link))
-  "Face for ticket ids."
+  "Face for ticket and document ids."
   :group 'knot)
 
 (defface knot-deps-seen-before
@@ -528,14 +529,21 @@ The id substring is propertized with `knot-id'."
       label)))
 
 (defun knot-id--regexp ()
-  "Return a regexp matching ticket ids for the current project.
-The pattern is derived from `knot info --json's `project.prefix';
+  "Return a regexp matching ticket and document ids for the current project.
+A ticket id followed by `-d<suffix>' matches as the whole document
+id; any other trailing `-<suffix>' is left out of the match.  The
+pattern is derived from `knot info --json's `project.prefix';
 falls back to a generic lowercase-prefix shape when info is
 unavailable."
   (let ((prefix (or (alist-get 'prefix
                                (alist-get 'project (knot-info-current)))
                     "[a-z][a-z0-9]*")))
-    (concat "\\<" (regexp-quote prefix) "-01[0-9a-z]+\\>")))
+    (concat "\\<" (regexp-quote prefix)
+            "-01[0-9a-z]+\\(?:-d[0-9a-z]+\\)?\\>")))
+
+(defun knot-id--document-p (id)
+  "Return non-nil when ID, a `knot-id--regexp' match, is document-shaped."
+  (string-match-p "-01[0-9a-z]+-d[0-9a-z]+\\'" id))
 
 (defun knot-id--button-action (button)
   "Open the show buffer for BUTTON's `knot-id' property.
@@ -555,9 +563,10 @@ back-buffer so `q' walks the drill-in chain."
   'action #'knot-id--button-action)
 
 (defun knot-id-buttonize-region (beg end)
-  "Buttonize every ticket id in [BEG, END].
-Each match becomes a `knot-id' text-button carrying the id
-string in its `knot-id' property."
+  "Buttonize every ticket and document id in [BEG, END].
+A document id becomes a `knot-document' text-button carrying the
+id in its `knot-document-id' property; a ticket id becomes a
+`knot-id' text-button carrying the id in its `knot-id' property."
   (save-excursion
     (let ((re (knot-id--regexp)))
       (goto-char beg)
@@ -565,12 +574,16 @@ string in its `knot-id' property."
         (let ((mb (match-beginning 0))
               (me (match-end 0))
               (id (match-string-no-properties 0)))
-          (make-text-button mb me
-                            :type 'knot-id
-                            'knot-id id))))))
+          (if (knot-id--document-p id)
+              (make-text-button mb me
+                                :type 'knot-document
+                                'knot-document-id id)
+            (make-text-button mb me
+                              :type 'knot-id
+                              'knot-id id)))))))
 
 (defun knot--id-at-point ()
-  "Return the ticket id at point, or nil.
+  "Return the ticket or document id at point, or nil.
 Point may be on or adjacent to the id, mirroring the feel of
 `find-file-at-point'."
   (when (thing-at-point-looking-at (knot-id--regexp))
@@ -578,15 +591,18 @@ Point may be on or adjacent to the id, mirroring the feel of
 
 ;;;###autoload
 (defun knot-find-id-at-point ()
-  "Open the show buffer for the knot ticket id under point.
-With no id at point, signal `user-error'.  The calling buffer is
-recorded as the show buffer's back-buffer so `q' returns to it,
-including when the show buffer already existed."
+  "Open the buffer for the knot ticket or document id under point.
+A ticket id opens its show buffer, a document id its document
+buffer.  With no id at point, signal `user-error'.  The calling
+buffer is recorded as the opened buffer's back-buffer so `q'
+returns to it, including when that buffer already existed."
   (interactive)
   (let ((id (knot--id-at-point)))
     (unless id
       (user-error "No knot id at point"))
-    (knot-show--open id nil nil (current-buffer))))
+    (if (knot-id--document-p id)
+        (knot-document--open id (current-buffer))
+      (knot-show--open id nil nil (current-buffer)))))
 
 
 ;;;; Dispatch transient (knot-dispatch module)
@@ -1766,7 +1782,8 @@ INFO scopes the buffer to its worktree."
   "Major mode for the knot show buffer.
 
 Renders one ticket with markdown fontification, buttonized
-ticket ids, and a per-line keymap on acceptance criterion rows.
+ticket and document ids, and a per-line keymap on acceptance
+criterion rows.
 
 \\{knot-show-mode-map}"
   (setq-local truncate-lines nil)
@@ -1825,7 +1842,8 @@ Symbols match the keys passed to `knot-show--insert-field'.")
   "Dispatch RET in a show buffer.
 
 Precedence:
-1. A `knot-id' button at point wins (drills into that ticket).
+1. A `knot-id' or `knot-document' button at point wins (drills
+   into that ticket or document).
 2. An acceptance-criterion line at point flips its done state.
 3. A document line at point opens that document.
 4. Any other button at point is pushed.
@@ -1841,7 +1859,8 @@ to edit parent."
   (let ((btn   (button-at (point)))
         (field (get-text-property (point) 'knot-field)))
     (cond
-     ((and btn (button-get btn 'knot-id))
+     ((and btn (or (button-get btn 'knot-id)
+                   (button-get btn 'knot-document-id)))
       (push-button (point)))
      ((knot-show--ac-at-point)
       (knot-show-flip-ac))
@@ -2248,9 +2267,8 @@ Matches `knot-show--note-header-re'; all other text is untouched."
        children)
       (knot-show--render-relationship
        "Linked" linked 'knot-link-id 'linked "_(no linked tickets)_")
-      ;; A document id starts with its owner's ticket id, which the id
-      ;; regexp would match and turn into a button to the owner, so the
-      ;; Documents section is left out of ticket-id buttonization.
+      ;; The Documents section renders its own document buttons, so it
+      ;; is left out of the region buttonization.
       (let ((documents-start (point)))
         (knot-id-buttonize-region (point-min) documents-start)
         (knot-show--render-documents documents)

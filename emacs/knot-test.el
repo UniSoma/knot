@@ -75,12 +75,13 @@ space-joined argv, with the JSON envelope printed for it."
                    (paths . ((project_root . ,root)))
                    (allowed_values . ((terminal_statuses . ["closed"]))))))
 
-(defun knot-test--show (documents)
-  "Return the `show' envelope for ticket ty-01aaaaaaaa owning DOCUMENTS."
+(defun knot-test--show (documents &optional body acceptance)
+  "Return the `show' envelope for ticket ty-01aaaaaaaa owning DOCUMENTS.
+BODY and ACCEPTANCE, when given, are the ticket body and criteria."
   (knot-test--ok `((id . "ty-01aaaaaaaa") (title . "Owner") (status . "open")
                    (type . "task") (priority . 2) (mode . "afk")
                    (tags . []) (deps . []) (links . []) (external_refs . [])
-                   (acceptance . []) (body . "")
+                   (acceptance . ,(vconcat acceptance)) (body . ,(or body ""))
                    (blockers . []) (blocking . []) (children . []) (linked . [])
                    (documents . ,(vconcat documents)))))
 
@@ -296,6 +297,79 @@ Returns the show buffer; the document buffer is current."
       (with-current-buffer show
         (knot-start))
       (should (= 2 (length (knot-test--document-argvs)))))))
+
+(ert-deftest knot-test-id-regexp-matches-document-and-ticket-ids ()
+  (knot-test--in-project nil
+    (let ((re (knot-id--regexp)))
+      (dolist (case `((,(concat "see " knot-test--doc-id ".") . ,knot-test--doc-id)
+                      ("see ty-01aaaaaaaa." . "ty-01aaaaaaaa")
+                      ("see ty-01aaaaaaaa-x." . "ty-01aaaaaaaa")))
+        (should (string-match re (car case)))
+        (should (equal (cdr case) (match-string 0 (car case))))))))
+
+(ert-deftest knot-test-id-at-point-yields-whole-id ()
+  (knot-test--in-project nil
+    (with-temp-buffer
+      (insert "see " knot-test--doc-id " and ty-01bbbbbbbb here")
+      ;; On the suffix, and adjacent to the end of the document id.
+      (dolist (target '("xahg" " and"))
+        (goto-char (point-min))
+        (search-forward target)
+        (goto-char (match-beginning 0))
+        (should (equal knot-test--doc-id (knot--id-at-point))))
+      ;; On, and adjacent to the end of, a ticket id.
+      (dolist (target '("bbbb" " here" "ty-01bbbbbbbb"))
+        (goto-char (point-min))
+        (search-forward target)
+        (goto-char (match-beginning 0))
+        (should (equal "ty-01bbbbbbbb" (knot--id-at-point)))))))
+
+(ert-deftest knot-test-find-id-at-point-opens-document ()
+  (knot-test--in-project knot-test--owning-routes
+    (with-temp-buffer
+      (insert "see " knot-test--doc-id "\n")
+      (goto-char (point-min))
+      (search-forward "xahg")
+      (let ((origin (current-buffer)))
+        (knot-find-id-at-point)
+        (should (derived-mode-p 'knot-document-mode))
+        (should (eq origin knot-document--back-buffer))))
+    (should (equal (list (list "document" "show" knot-test--doc-id "--json"))
+                   (knot-test--document-argvs)))))
+
+(ert-deftest knot-test-show-body-document-id-is-document-button ()
+  (knot-test--in-project
+      `(("show*" . ,(knot-test--show
+                     nil (concat "See " knot-test--doc-id " and ty-01bbbbbbbb.")))
+        ("\"document show\"*" . ,(knot-test--document "Rollout")))
+    (knot-show "ty-01aaaaaaaa")
+    (goto-char (point-min))
+    (search-forward "See ")
+    (let ((btn (button-at (point))))
+      (should (eq 'knot-document (button-type btn)))
+      (should (equal knot-test--doc-id (button-get btn 'knot-document-id)))
+      (should (= (button-end btn) (+ (point) (length knot-test--doc-id)))))
+    (search-forward " and ")
+    (should (equal "ty-01bbbbbbbb" (button-get (button-at (point)) 'knot-id)))
+    (goto-char (point-min))
+    (search-forward "See ")
+    (push-button)
+    (should (derived-mode-p 'knot-document-mode))))
+
+(ert-deftest knot-test-show-RET-on-document-id-in-criterion-opens-document ()
+  (knot-test--in-project
+      `(("show*" . ,(knot-test--show
+                     nil nil `(((title . ,(concat "Follow " knot-test--doc-id))
+                                (done . :json-false)))))
+        ("\"document show\"*" . ,(knot-test--document "Rollout")))
+    (knot-show "ty-01aaaaaaaa")
+    (goto-char (point-min))
+    (search-forward (concat "Follow " knot-test--doc-id))
+    (backward-char 2)
+    (knot-show-RET)
+    (should (derived-mode-p 'knot-document-mode))
+    (should-not (seq-find (lambda (call) (member "update" (car call)))
+                          (knot-test--calls)))))
 
 (ert-deftest knot-test-minimum-cli-version ()
   (should (equal "0.15.0" (default-value 'knot-minimum-cli-version))))
