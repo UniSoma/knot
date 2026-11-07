@@ -1,12 +1,13 @@
 ---
 id: kno-01kqcpb0t5s7
 title: 'Refine distribution model: pinning, channels, native-image'
-status: open
+status: closed
 type: task
 priority: 3
 mode: hitl
 created: '2026-04-29T13:20:01.861232445Z'
-updated: '2026-09-09T02:25:19.536513828Z'
+updated: '2026-11-07T00:56:44.487757928Z'
+closed: '2026-11-07T00:56:44.487757928Z'
 deps:
 - kno-01kqcpw6bzn6
 links:
@@ -52,3 +53,7 @@ Native binary via jolt is proven: jolt/ (deps.edn + cheshire/clj-yaml shims, bb 
 **2026-08-27T20:22:04.238150530Z**
 
 bb uberjar + bb binary concatenation (bb build:bb -> target/knot, 68 MB) works unchanged and matches bb -m knot.main byte for byte. Timings vs jolt/knot on 149 tickets: --help 80 vs 155 ms; ready/list/prime/create ~100 vs ~300 ms; check 120 vs 350 ms; close 103 vs 300 ms; show 115 vs 440 ms; peak RSS on check 100 vs 160 MB. Jolt's only win is size (18 MB). The gap is the pure-Clojure YAML shim; SnakeYAML parses the same tickets ~7x faster.
+
+**2026-11-07T00:56:44.487757928Z**
+
+Done by kno-01m12f94nctd (v0.14.0) and ADR 0021. Pinning: KNOT_VERSION on install.sh/install.ps1. Channels: the installer defaults to the latest release and bbin tracks main; the README lists the binary path first and bbin second. Native image: rejected in ADR 0021 in favour of the uberjar appended to babashka; jolt stays as an experiment. Release artifacts: 5 platform archives plus SHA256SUMS, published by the release gate. Update flow: re-run the installer (README). A knot upgrade command was not pursued; file it separately if users ask for it.
