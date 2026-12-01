@@ -79,7 +79,7 @@
 
    The ordinal reading wins outright: an entry whose title is all
    digits is not reachable by that title, only by its own ordinal.
-   Rename it to address it by name."
+   Retitle it (`--ac <n> --retitle`) to address it by name."
   [acceptance arg]
   (let [vec* (vec (or acceptance []))]
     (if (ordinal? arg)

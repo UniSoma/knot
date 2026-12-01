@@ -67,6 +67,7 @@ session start.
 | "track this" / "open a ticket for X"                   | `knot create "<title>" -t bug -d "…"`                                               |
 | "note that…" / "FYI" mid-task                          | `knot add-note <id> "…"`                                                            |
 | "retitle / retag / reprioritize <id>"                  | `knot update <id> --title "…" / --add-tag … / --priority …`                         |
+| "reword criterion N of <id>"                           | `knot update <id> --ac N --retitle "…"`                                             |
 | "<a> is blocked on <b>"                                | `knot dep <a> <b>`                                                                  |
 | "these are related: a, b, c"                           | `knot link <a> <b> <c>`                                                             |
 | "is the project consistent?" / "any dep cycles?"       | `knot check` / `knot check --code dep_cycle`                                        |

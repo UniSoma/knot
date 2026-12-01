@@ -42,4 +42,6 @@ read first. For a one-value change reach for the delta flags — `--add-tag` / `
 `--remove-external-ref`, `--add-ac` / `--remove-ac` — which leave the rest untouched.
 
 Address a criterion by the number `knot show` prints beside it rather than retyping it — real AC titles run to a
-paragraph — and batch flips in one write: `knot update <id> --ac 2 --ac 5 --done`.
+paragraph — and batch flips in one write: `knot update <id> --ac 2 --ac 5 --done`. Reword a criterion with
+`--ac <n> --retitle` rather than removing and re-adding it: a re-add lands at the end unchecked and shifts every later
+number.

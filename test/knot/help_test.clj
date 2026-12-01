@@ -434,6 +434,11 @@
       (is (not (str/includes? out "a blank value is ignored"))))))
 
 (deftest update-ac-delta-flags-registered-test
+  (testing ":update declares --retitle, and the all-digits note points to it"
+    (let [spec (get help/registry :update)]
+      (is (some #(= :retitle (:name %)) (:flags spec)))
+      (is (some #(re-find #"--retitle" %) (:notes spec))
+          "the note on all-digits titles names --retitle as the way to address one by name")))
   (testing ":update declares --add-ac and --remove-ac with :coerce []"
     (let [flags (->> (get-in help/registry [:update :flags])
                      (filter #(#{:add-ac :remove-ac} (:name %)))

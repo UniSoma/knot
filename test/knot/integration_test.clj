@@ -2418,6 +2418,59 @@
           (is (str/includes? shown "1. [ ] second"))
           (is (not (str/includes? shown "first"))))))))
 
+(deftest update-ac-retitle-end-to-end-test
+  (testing "update --ac <n> --retitle rewrites the title in place via the real CLI"
+    (with-tmp tmp
+      (let [{:keys [out]} (run-knot tmp "create" "T"
+                                    "--acceptance" "first"
+                                    "--acceptance" "second")
+            id (id-of out "t")
+            _  (run-knot tmp "update" id "--ac" "1" "--done")
+            {:keys [exit out err]}
+            (run-knot tmp "update" id "--ac" "1" "--retitle" "- reworded" "--json")
+            parsed (json/parse-string (str/trim out) true)]
+        (is (zero? exit) (str "update --retitle err=" err))
+        (is (= [{:title "- reworded" :done true}
+                {:title "second"     :done false}]
+               (mapv (fn [e] {:title (:title e) :done (:done e)})
+                     (get-in parsed [:data :acceptance])))
+            "the dash-leading new title lands verbatim, in place, still done"))))
+
+  (testing "a retitle onto another criterion's title emits invalid_argument under --json"
+    (with-tmp tmp
+      (let [{:keys [out]} (run-knot tmp "create" "T"
+                                    "--acceptance" "first"
+                                    "--acceptance" "second")
+            id (id-of out "t")
+            {:keys [exit out]}
+            (run-knot tmp "update" id "--ac" "1" "--retitle" "second" "--json")
+            parsed (json/parse-string (str/trim out) true)]
+        (is (= 1 exit))
+        (is (= false (:ok parsed)))
+        (is (= "invalid_argument" (get-in parsed [:error :code])))
+        (is (str/includes? (get-in parsed [:error :message]) "already titled")))))
+
+  (testing "--retitle without --ac exits 1"
+    (with-tmp tmp
+      (let [{:keys [out]} (run-knot tmp "create" "T" "--acceptance" "first")
+            id (id-of out "t")
+            {:keys [exit err]} (run-knot tmp "update" id "--retitle" "x")]
+        (is (= 1 exit))
+        (is (str/includes? err "exactly one --ac")))))
+
+  (testing "the flag-shape and selector refusals also emit invalid_argument under --json"
+    (with-tmp tmp
+      (let [{:keys [out]} (run-knot tmp "create" "T" "--acceptance" "first")
+            id (id-of out "t")]
+        (doseq [[args msg] [[["--retitle" "x"] "exactly one --ac"]
+                            [["--ac" "1" "--retitle" " "] "non-blank"]
+                            [["--ac" "ghost" "--retitle" "x"] "no acceptance criterion"]]]
+          (let [{:keys [exit out]} (apply run-knot tmp "update" id (conj args "--json"))
+                parsed (json/parse-string (str/trim out) true)]
+            (is (= 1 exit) (str args))
+            (is (= "invalid_argument" (get-in parsed [:error :code])) (str args))
+            (is (str/includes? (str (get-in parsed [:error :message])) msg) (str args))))))))
+
 (deftest update-ac-deltas-end-to-end-test
   (testing "update --add-ac round-trips via the real CLI"
     (with-tmp tmp

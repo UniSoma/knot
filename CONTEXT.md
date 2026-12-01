@@ -78,6 +78,10 @@ _Avoid_: "source" (the code's name for where a view starts, not the view itself)
 
 ### Ticket lifecycle
 
+**Acceptance criterion**:
+One checkable line in a ticket's `acceptance` list, a title and a done state, which the acceptance gate requires checked before the ticket can go terminal. A criterion is addressed by its position (the number `knot show` prints beside it) or by its exact title, which no other criterion on the same ticket carries; rewording it keeps both its position and its done state.
+_Avoid_: "checkbox" or "AC item" for the stored criterion (the checkbox is the `show` render, see **Derived section**); "renaming" a criterion by removing and re-adding it (that is a new criterion, appended unchecked, and every later position shifts).
+
 **Transition gate**:
 A check a status transition must pass before it is written: the *acceptance gate* on active→terminal (every frontmatter criterion checked), the *open-children gate* on active→terminal and *→active (no child in a non-terminal status), and the *required-documents gate* on entry into any status the project lists under **Required documents**. A gate is *cleared* by satisfying it or *bypassed* with `--force`, and it fires on the transition, not the command — `close`, `start`, `status`, and `update --status` all meet the same gate. Distinct from **Deps**, which block readiness rather than transitions, and from the release verification gates above, which gate merges and releases rather than tickets.
 _Avoid_: "gates" for what deps do to readiness (say "blocks"); "validation" for a gate (that's `check`, which reads and never blocks a write); "lock".

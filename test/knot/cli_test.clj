@@ -4107,6 +4107,101 @@ Restart the daemon.
         (is (str/includes? body "kept")
             "previous notes survive a sectional update")))))
 
+(deftest update-cmd-ac-retitle-test
+  (testing "--ac <n> --retitle rewrites the title in place, keeping position and done state"
+    (with-tmp tmp
+      (let [created (cli/create-cmd (ctx tmp)
+                                    {:title "T" :acceptance ["one" "two" "three"]})
+            id      (id-of-created created "t")
+            _       (cli/update-cmd (ctx tmp) {:id id :ac ["2"] :done true})
+            _       (cli/update-cmd (ctx tmp) {:id id :ac ["2"] :retitle "TWO"})
+            loaded  (store/load-one tmp ".tickets" id)]
+        (is (= [{:title "one"   :done false}
+                {:title "TWO"   :done true}
+                {:title "three" :done false}]
+               (vec (get-in loaded [:frontmatter :acceptance])))))))
+  (testing "the selector accepts an exact title, and --done applies in the same write"
+    (with-tmp tmp
+      (let [created (cli/create-cmd (ctx tmp) {:title "T" :acceptance ["a" "b"]})
+            id      (id-of-created created "t")
+            _       (cli/update-cmd (ctx tmp) {:id id :ac ["b"] :retitle "B" :done true})]
+        (is (= [{:title "a" :done false} {:title "B" :done true}]
+               (vec (get-in (store/load-one tmp ".tickets" id)
+                            [:frontmatter :acceptance])))))))
+
+  (testing "--undone composes with --retitle"
+    (with-tmp tmp
+      (let [created (cli/create-cmd (ctx tmp) {:title "T" :acceptance ["a"]})
+            id      (id-of-created created "t")
+            _       (cli/update-cmd (ctx tmp) {:id id :ac ["1"] :done true})
+            _       (cli/update-cmd (ctx tmp) {:id id :ac ["1"] :retitle "A" :undone true})]
+        (is (= [{:title "A" :done false}]
+               (vec (get-in (store/load-one tmp ".tickets" id)
+                            [:frontmatter :acceptance])))))))
+
+  (testing "--retitle needs exactly one --ac"
+    (with-tmp tmp
+      (let [created (cli/create-cmd (ctx tmp) {:title "T" :acceptance ["a" "b"]})
+            id      (id-of-created created "t")]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"exactly one --ac"
+                              (cli/update-cmd (ctx tmp) {:id id :retitle "x"})))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"exactly one --ac"
+                              (cli/update-cmd (ctx tmp) {:id id :ac ["1" "2"] :retitle "x"})))
+        (is (= ["a" "b"] (mapv :title (get-in (store/load-one tmp ".tickets" id)
+                                              [:frontmatter :acceptance])))))))
+
+  (testing "a blank new title is refused"
+    (with-tmp tmp
+      (let [created (cli/create-cmd (ctx tmp) {:title "T" :acceptance ["a"]})
+            id      (id-of-created created "t")]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"non-blank"
+                              (cli/update-cmd (ctx tmp) {:id id :ac ["1"] :retitle "  "}))))))
+
+  (testing "retitling to another criterion's title is refused and writes nothing"
+    (with-tmp tmp
+      (let [created (cli/create-cmd (ctx tmp) {:title "T" :acceptance ["a" "b"]})
+            id      (id-of-created created "t")]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"already titled"
+                              (cli/update-cmd (ctx tmp) {:id id :ac ["1"] :retitle "b"})))
+        (is (= ["a" "b"] (mapv :title (get-in (store/load-one tmp ".tickets" id)
+                                              [:frontmatter :acceptance])))))))
+
+  (testing "retitling to the criterion's own title changes nothing"
+    (with-tmp tmp
+      (let [created (cli/create-cmd (ctx tmp) {:title "T" :acceptance ["a" "b"]})
+            id      (id-of-created created "t")
+            _       (cli/update-cmd (ctx tmp) {:id id :ac ["a"] :retitle "a"})]
+        (is (= [{:title "a" :done false} {:title "b" :done false}]
+               (vec (get-in (store/load-one tmp ".tickets" id)
+                            [:frontmatter :acceptance])))))))
+
+  (testing "a title selector matching several criteria is refused"
+    (with-tmp tmp
+      (let [created (cli/create-cmd (ctx tmp) {:title "T" :acceptance ["a"]})
+            id      (id-of-created created "t")
+            loaded  (store/load-one tmp ".tickets" id)
+            _       (store/save! tmp ".tickets" id nil
+                                 (assoc-in loaded [:frontmatter :acceptance]
+                                           [{:title "dup" :done false}
+                                            {:title "dup" :done false}])
+                                 {})]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"2 acceptance criteria match"
+                              (cli/update-cmd (ctx tmp) {:id id :ac ["dup"] :retitle "x"}))))))
+
+  (testing "a retitle resolves after --add-ac and before --remove-ac"
+    (with-tmp tmp
+      (let [created (cli/create-cmd (ctx tmp) {:title "T" :acceptance ["a"]})
+            id      (id-of-created created "t")
+            _       (cli/update-cmd (ctx tmp) {:id id :add-ac ["x"] :ac ["2"] :retitle "y"})]
+        (is (= ["a" "y"] (mapv :title (get-in (store/load-one tmp ".tickets" id)
+                                              [:frontmatter :acceptance]))))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"no acceptance criterion"
+                              (cli/update-cmd (ctx tmp) {:id id :ac ["y"] :retitle "z"
+                                                         :remove-ac ["y"]}))
+            "--remove-ac naming the old title finds nothing after the retitle")
+        (is (= ["a" "y"] (mapv :title (get-in (store/load-one tmp ".tickets" id)
+                                              [:frontmatter :acceptance]))))))))
+
 (deftest update-cmd-body-replace-test
   (testing "update --body replaces the whole body"
     (with-tmp tmp
@@ -4334,12 +4429,12 @@ Restart the daemon.
                                               {:id id :ac ["x"]
                                                :done true :undone true}))))))
 
-  (testing "update --ac requires exactly one of --done or --undone"
+  (testing "update --ac requires --done, --undone or --retitle"
     (with-tmp tmp
       (let [created (cli/create-cmd (ctx tmp)
                                     {:title "T" :acceptance ["x"]})
             id      (id-of-created created "t")]
-        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"requires --done or --undone"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"requires --done, --undone or --retitle"
                               (cli/update-cmd (ctx tmp)
                                               {:id id :ac ["x"]}))))))
 

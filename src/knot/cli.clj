@@ -1159,23 +1159,33 @@
       (contains? opts :description) (replace-section "Description" (:description opts))
       (contains? opts :design)      (replace-section "Design" (:design opts)))))
 
-(defn- validate-ac-flip-opts!
-  "Validate the `--ac` / `--done` / `--undone` flag triple. `--ac`
-   requires exactly one of `--done` or `--undone`; `--done` and
-   `--undone` each require `--ac`. Throws `ex-info` on misuse so
-   `update-cmd` can surface a clean message."
+(defn- validate-ac-opts!
+  "Validate the `--ac` / `--done` / `--undone` / `--retitle` flags.
+   `--ac` requires `--done`, `--undone` or `--retitle`; `--done` and
+   `--undone` exclude each other and each require `--ac`; `--retitle`
+   requires exactly one `--ac` and a non-blank title. Throws `ex-info`
+   on misuse so `update-cmd` can surface a clean message."
   [opts]
-  (let [ac?     (contains? opts :ac)
-        done?   (boolean (:done opts))
-        undone? (boolean (:undone opts))]
+  (let [ac?      (contains? opts :ac)
+        done?    (boolean (:done opts))
+        undone?  (boolean (:undone opts))
+        retitle? (contains? opts :retitle)]
     (cond
       (and done? undone?)
       (throw (ex-info "--done and --undone are mutually exclusive"
                       {:offending [:done :undone]}))
 
-      (and ac? (not (or done? undone?)))
-      (throw (ex-info "--ac requires --done or --undone"
+      (and ac? (not (or done? undone? retitle?)))
+      (throw (ex-info "--ac requires --done, --undone or --retitle"
                       {:offending [:ac]}))
+
+      (and retitle? (not= 1 (count (:ac opts))))
+      (throw (ex-info "--retitle requires exactly one --ac <ordinal|\"title\">"
+                      {:offending [:retitle :ac]}))
+
+      (and retitle? (str/blank? (:retitle opts)))
+      (throw (ex-info "--retitle requires a non-blank title"
+                      {:offending [:retitle]}))
 
       (and (or done? undone?) (not ac?))
       (throw (ex-info (str "--" (if done? "done" "undone")
@@ -1252,7 +1262,8 @@
   "Apply `--remove-ac` from `opts` to `fm`'s `:acceptance`. Each value is
    an exact title (dropping every entry that carries it) or a 1-based
    ordinal. Every value resolves against the list as it stands at this
-   step — the post-flip snapshot — so removals never shift each other.
+   step — the post-flip-and-retitle snapshot — so removals never shift
+   each other.
    A value matching nothing throws. An empty resulting list drops the
    YAML key."
   [fm opts]
@@ -1271,13 +1282,14 @@
         (assoc fm :acceptance kept)))))
 
 (defn- apply-ac-flip
-  "When `opts` carries `--ac`, flip the addressed frontmatter entries on
-   `fm`. `--ac` is repeatable and every value shares the single
-   `--done` / `--undone` direction. A value is an exact title or a
-   1-based ordinal into the list as it stands at this step — the
-   post-add snapshot. Throws when a value addresses no entry."
+  "When `opts` carries `--ac` with `--done` or `--undone`, flip the
+   addressed frontmatter entries on `fm`. `--ac` is repeatable and
+   every value shares the single `--done` / `--undone` direction. A
+   value is an exact title or a 1-based ordinal into the list as it
+   stands at this step — the post-add snapshot. Throws when a value
+   addresses no entry."
   [fm opts]
-  (if-not (contains? opts :ac)
+  (if-not (and (contains? opts :ac) (or (:done opts) (:undone opts)))
     fm
     (let [done? (boolean (:done opts))]
       (reduce (fn [fm* arg]
@@ -1290,6 +1302,37 @@
               fm
               (:ac opts)))))
 
+(defn- apply-ac-retitle
+  "When `opts` carries `--retitle`, replace the title of the single
+   criterion its `--ac` addresses, keeping the entry's position and
+   `:done` state. Resolves against the post-add snapshot, as the flip
+   does: a flip moves no entry. Throws when the selector addresses no
+   entry or several (duplicate titles), or when another entry already
+   carries the new title."
+  [fm opts]
+  (if-not (contains? opts :retitle)
+    fm
+    (let [ac    (vec (or (:acceptance fm) []))
+          arg   (first (:ac opts))
+          title (:retitle opts)
+          hits  (acceptance/resolve-indices ac arg)
+          idx   (first hits)]
+      (cond
+        (empty? hits) (ac-not-found! arg)
+
+        (next hits)
+        (throw (ex-info (str (count hits) " acceptance criteria match "
+                             (pr-str arg) "; address one by its ordinal")
+                        {:offending [:ac]}))
+
+        (some (fn [[i e]] (and (not= i idx) (= title (:title e))))
+              (map-indexed vector ac))
+        (throw (ex-info (str "another acceptance criterion is already titled "
+                             (pr-str title))
+                        {:offending [:retitle]}))
+
+        :else (assoc fm :acceptance (assoc-in ac [idx :title] title))))))
+
 (defn update-cmd
   "Apply non-interactive updates to the ticket whose id is `(:id opts)`
    (full or partial). Frontmatter flags (`:title`, `:type`, `:priority`,
@@ -1300,7 +1343,8 @@
    triple `(:ac [<ordinal|title> ...] + :done|:undone)` flips the
    `:done` state of the addressed frontmatter `acceptance` entries; an
    all-digits value is a 1-based ordinal, anything else must match a
-   title exactly.
+   title exactly. `:retitle` with a single `:ac` replaces that entry's
+   title in place, keeping its position and `:done` state.
    `(:status opts)` transitions the ticket's status in the same call;
    the v0.3 acceptance gate fires *after* AC mutations so
    `--ac \"last\" --done --status closed` works in one shot.
@@ -1332,7 +1376,7 @@
   (validate-list-delta-opts! opts :external-ref
                              :add-external-ref :remove-external-ref)
   (validate-ac-delta-opts! opts)
-  (validate-ac-flip-opts! opts)
+  (validate-ac-opts! opts)
   (let [{:keys [project-root tickets-dir active-status terminal-statuses
                 docs-root required-docs now]}
         (resolve-ctx ctx)]
@@ -1351,6 +1395,7 @@
                          (update-frontmatter opts)
                          (apply-ac-adds opts)
                          (apply-ac-flip opts)
+                         (apply-ac-retitle opts)
                          (apply-ac-removes opts))
             target   (if (contains? opts :status) (:status opts) source)
             ac*      (:acceptance fm*)

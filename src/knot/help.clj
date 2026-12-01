@@ -614,7 +614,7 @@
                   {:name :remove-external-ref :coerce []
                    :desc "Remove a single external reference (repeatable; idempotent). Mutually exclusive with --external-ref."}
                   {:name :ac :coerce []
-                   :desc "Acceptance criterion to flip, by 1-based ordinal or exact title (repeatable; all flips share one --done/--undone). Use --add-ac / --remove-ac to add or remove criteria."}
+                   :desc "Acceptance criterion to flip or retitle, by 1-based ordinal or exact title (repeatable for flips, which share one --done/--undone; --retitle takes exactly one). Use --add-ac / --remove-ac to add or remove criteria."}
                   {:name :add-ac    :coerce []
                    :desc "Add an acceptance criterion with done: false (repeatable; idempotent on exact-match title)."}
                   {:name :remove-ac :coerce []
@@ -623,6 +623,8 @@
                    :desc "Mark the --ac criterion as done."}
                   {:name :undone :coerce :boolean
                    :desc "Mark the --ac criterion as not done."}
+                  {:name :retitle
+                   :desc "Replace the title of the single --ac criterion, keeping its position and done state. A title another criterion already holds exits 1."}
                   {:name :json :coerce :boolean
                    :desc "Emit a JSON envelope (the post-mutation ticket) instead of the saved path."}
                   {:name :description :alias :d :body? true
@@ -640,8 +642,8 @@
                               " Use --add-ac / --remove-ac / --ac to mutate criteria.")}]
     :notes       ["--if-unassigned is the same conditional claim `knot start` offers: the assignee is read before any write, and a losing claim drops every other flag in the call."
                   "--ac and --remove-ac read an all-digits value as a 1-based ordinal into the acceptance list, the number `knot show` prints beside each criterion; anything else is an exact title. No prefix matching."
-                  "Ordinals resolve against the list as it stands at that step of the apply order (add -> flip -> remove), so --add-ac \"new\" --ac <last> --done flips the criterion just added."
-                  "A criterion whose title is all digits is reachable only by its own ordinal — the ordinal reading wins. Rename it to address it by name."]
+                  "Ordinals resolve against the list as it stands at that step of the apply order (add -> flip and retitle -> remove), so --add-ac \"new\" --ac <last> --done flips the criterion just added."
+                  "A criterion whose title is all digits is reachable only by its own ordinal — the ordinal reading wins. Retitle it with --ac <n> --retitle to address it by name."]
     :examples    [{:cmd "knot update kno-01abc --priority 0 --tags p0,auth"
                    :note "Bump priority and replace the tag list."}
                   {:cmd "knot update kno-01abc --assignee agent-1 --if-unassigned"
@@ -656,8 +658,10 @@
                    :note "Flip the matching frontmatter acceptance criterion to done."}
                   {:cmd "knot update kno-01abc --ac 1 --ac 3 --done"
                    :note "Flip the first and third criteria by ordinal in one write."}
+                  {:cmd "knot update kno-01abc --ac 2 --retitle \"Ship it to prod\""
+                   :note "Reword the second criterion in place; it keeps its position and done state."}
                   {:cmd "knot update kno-01abc --add-ac \"Ship it\" --remove-ac \"old\""
-                   :note "Add and/or remove acceptance criteria by exact-match title (apply order: add → flip → remove)."}
+                   :note "Add and/or remove acceptance criteria by exact-match title (apply order: add → flip and retitle → remove)."}
                   {:cmd "knot update kno-01abc --body \"Plain body.\""
                    :note "Destructive whole-body replace (use git to recover)."}]
     :exit-codes  [{:code 0 :when "ticket saved"}

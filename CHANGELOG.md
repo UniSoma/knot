@@ -12,7 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Added/Changed/Fixed/Removed
+### Added
+
+- **`knot update --ac <n> --retitle "<title>"` rewords an acceptance criterion in place.** The criterion keeps its position and its done state, so the numbers `knot show` prints for the others don't move. Rewording used to mean `--remove-ac` plus `--add-ac`, which put the new wording at the end, unchecked, and renumbered everything after it. `--retitle` takes exactly one `--ac`, by ordinal or exact title, and composes with `--done` / `--undone` in the same write. It exits 1 and writes nothing when another criterion already has the new title, when a title selector matches more than one criterion, or when the new title is blank. In the apply order it runs with the flip, after `--add-ac` and before `--remove-ac`.
 
 ## [0.15.0] - 2026-09-28
 
