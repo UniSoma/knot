@@ -198,6 +198,7 @@ state; `C-c C-c` commits and `C-c C-k` discards regardless of state.
 | `knot-show-mode`       | `RET`        | context action                     |
 |                        | `+`          | `knot-show-add-at-point`           |
 |                        | `-`          | `knot-show-remove-at-point`        |
+|                        | `r`          | `knot-show-retitle-ac`             |
 |                        | `s`          | `knot-start`                       |
 |                        | `x`          | `knot-close`                       |
 |                        | `K`          | `knot-delete`                      |
@@ -268,6 +269,13 @@ dispatching on the row's text property: the `tags:` line →
 `## Documents` line → `knot document delete`. `-` shadows
 evil's `evil-previous-line-first-non-blank` motion in knot-show
 buffers; use `k` for up-line.
+
+`r` on an acceptance row calls `knot-show-retitle-ac`, which asks
+for a new title starting from the current one and sends `knot update
+--ac <n> --retitle`. The criterion keeps its position and its done
+state. A blank title is refused, and an unchanged one writes
+nothing. Under `knot-evil-mode`, `r` shadows evil's `evil-replace`,
+which has nothing to replace in a read-only buffer.
 
 `K` in both `knot-list-mode` and `knot-show-mode` calls
 `knot-delete` against the contextual id (row at point in list,

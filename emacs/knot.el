@@ -1792,6 +1792,7 @@ INFO scopes the buffer to its worktree."
     (keymap-set map "RET" #'knot-show-RET)
     (keymap-set map "+" #'knot-show-add-at-point)
     (keymap-set map "-" #'knot-show-remove-at-point)
+    (keymap-set map "r" #'knot-show-retitle-ac)
     (keymap-set map "]" #'knot-show-next-ticket)
     (keymap-set map "[" #'knot-show-prev-ticket)
     (keymap-set map "," #'knot-update-from-show)
@@ -1836,6 +1837,10 @@ criterion rows.
 (defun knot-show--ac-at-point ()
   "Return the `knot-ac-title' text property at point, or nil."
   (get-text-property (point) 'knot-ac-title))
+
+(defun knot-show--ac-ordinal-at-point ()
+  "Return the `knot-ac-ordinal' text property at point, or nil."
+  (get-text-property (point) 'knot-ac-ordinal))
 
 (defun knot-show-quit ()
   "Kill the show buffer and return to its back-buffer.
@@ -1937,6 +1942,26 @@ to edit parent."
       (user-error "knot-show: empty criterion title"))
     (knot-cli-call (list "update" knot-show--id "--add-ac" title))
     (knot--after-mutation)))
+
+(defun knot-show-retitle-ac ()
+  "Prompt for a new title for the acceptance criterion at point.
+The prompt starts with the current title.  Sends
+`knot update --ac <n> --retitle' with the criterion's position, so
+a title that is all digits or repeated still names this criterion.
+Blank input is refused and unchanged input writes nothing."
+  (interactive)
+  (let ((title (knot-show--ac-at-point))
+        (ordinal (knot-show--ac-ordinal-at-point)))
+    (unless title
+      (user-error "knot-show: not on an acceptance criterion line"))
+    (let ((new (read-string "Criterion title: " title)))
+      (when (string-empty-p (string-trim new))
+        (user-error "knot-show: empty criterion title"))
+      (unless (equal new title)
+        (knot-cli-call (list "update" knot-show--id
+                             "--ac" (number-to-string ordinal)
+                             "--retitle" new))
+        (knot--after-mutation)))))
 
 (defun knot-show--dep-id-at-point ()
   "Return the `knot-dep-id' text property at point, or nil."
@@ -2290,16 +2315,20 @@ Matches `knot-show--note-header-re'; all other text is untouched."
       (let ((ac-section-start (point)))
         (insert "## Acceptance Criteria\n\n")
         (if (and acceptance (listp acceptance) acceptance)
-            (dolist (ac acceptance)
-              (let* ((ac-title (alist-get 'title ac))
-                     (done     (alist-get 'done ac))
-                     (start    (point)))
-                (insert (format "- [%s] %s\n"
-                                (if done "x" " ")
-                                (or ac-title "")))
-                (add-text-properties start (point)
-                                     (list 'knot-ac-title ac-title
-                                           'knot-ac-done done))))
+            (cl-loop
+             for ac in acceptance
+             for ordinal from 1
+             do
+             (let* ((ac-title (alist-get 'title ac))
+                    (done     (alist-get 'done ac))
+                    (start    (point)))
+               (insert (format "- [%s] %s\n"
+                               (if done "x" " ")
+                               (or ac-title "")))
+               (add-text-properties start (point)
+                                    (list 'knot-ac-title ac-title
+                                          'knot-ac-ordinal ordinal
+                                          'knot-ac-done done))))
           (insert "_(no acceptance criteria)_\n"))
         (insert "\n")
         (add-text-properties ac-section-start (point)
@@ -4454,6 +4483,7 @@ binding under the evil scheme.")
      ("RET"     . knot-show-RET)
      ("+"       . knot-show-add-at-point)
      ("-"       . knot-show-remove-at-point)
+     ("r"       . knot-show-retitle-ac)
      ("s"       . knot-start)
      ("x"       . knot-close)
      ("K"       . knot-delete)

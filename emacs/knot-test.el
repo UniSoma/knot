@@ -116,9 +116,9 @@ behind are killed."
        (knot-info-invalidate)
        (delete-directory root t))))
 
-(defun knot-test--document-argvs ()
-  "Return the argv of every `document show' call so far."
-  (seq-filter (lambda (argv) (equal (car argv) "document"))
+(defun knot-test--argvs (command)
+  "Return the argv of every COMMAND call so far."
+  (seq-filter (lambda (argv) (equal (car argv) command))
               (mapcar #'car (knot-test--calls))))
 
 (ert-deftest knot-test-stderr-warning-does-not-corrupt-envelope ()
@@ -206,7 +206,7 @@ Returns the show buffer; the document buffer is current."
         (should (looking-at "# Rollout\n")))
       (should (equal (list (list "document" "show" knot-test--doc-id "--json")
                            (list "document" "show" knot-test--doc-id "--json"))
-                     (knot-test--document-argvs))))))
+                     (knot-test--argvs "document"))))))
 
 (ert-deftest knot-test-document-buffer-renders-header-and-body ()
   (knot-test--in-project knot-test--owning-routes
@@ -234,7 +234,7 @@ Returns the show buffer; the document buffer is current."
       (should (eq #'knot (keymap-lookup nil "?")))
       ;; g refreshes in place and keeps the buffer.
       (call-interactively (keymap-lookup nil "g"))
-      (should (= 2 (length (knot-test--document-argvs))))
+      (should (= 2 (length (knot-test--argvs "document"))))
       (should (eq doc (current-buffer)))
       ;; q returns to the show buffer the document was opened from and
       ;; kills the document.
@@ -299,7 +299,7 @@ Returns the show buffer; the document buffer is current."
       (set-window-buffer (split-window) doc)
       (with-current-buffer show
         (knot-start))
-      (should (= 2 (length (knot-test--document-argvs)))))))
+      (should (= 2 (length (knot-test--argvs "document")))))))
 
 (ert-deftest knot-test-id-regexp-matches-document-and-ticket-ids ()
   (knot-test--in-project nil
@@ -338,7 +338,7 @@ Returns the show buffer; the document buffer is current."
         (should (derived-mode-p 'knot-document-mode))
         (should (eq origin knot-document--back-buffer))))
     (should (equal (list (list "document" "show" knot-test--doc-id "--json"))
-                   (knot-test--document-argvs)))))
+                   (knot-test--argvs "document")))))
 
 (ert-deftest knot-test-show-body-document-id-is-document-button ()
   (knot-test--in-project
@@ -740,6 +740,82 @@ BODY runs after, seeing `prompts', the y/n prompts newest first."
     (should (equal "knot: open_children message"
                    (cadr (should-error (knot-cli-call '("start" "x"))
                                        :type 'user-error))))))
+
+(defconst knot-test--criteria
+  '(((title . "First") (done . t))
+    ((title . "Second") (done . :json-false))
+    ((title . "Second") (done . :json-false)))
+  "Criteria for the retitle tests; the third repeats the second's title.")
+
+(defmacro knot-test--retitling (update-envelope answer &rest body)
+  "Run BODY in a show buffer for `knot-test--criteria'.
+`update' calls answer UPDATE-ENVELOPE; the title prompt answers
+ANSWER.  BODY sees `prompts' as `knot-test--with-prompts' does and
+`mutations', the number of `knot--after-mutation' calls."
+  (declare (indent 2))
+  `(knot-test--in-project
+       (list (cons "show*" (knot-test--show nil nil knot-test--criteria))
+             (cons "update*" ,update-envelope))
+     (knot-show "ty-01aaaaaaaa")
+     (let ((mutations 0))
+       (cl-letf (((symbol-function 'knot--after-mutation)
+                  (lambda (&rest _) (setq mutations (1+ mutations)))))
+         (knot-test--with-prompts (:title ,answer)
+           ,@body)))))
+
+(defun knot-test--goto-criterion (n)
+  "Move point to the Nth acceptance-criterion line, counting from 1."
+  (goto-char (point-min))
+  (search-forward "## Acceptance Criteria")
+  (forward-line (1+ n)))
+
+(ert-deftest knot-test-retitle-ac-sends-position-and-refreshes ()
+  (knot-test--retitling (knot-test--ok '((id . "ty-01aaaaaaaa"))) "Second, reworded"
+    (knot-test--goto-criterion 3)
+    (call-interactively #'knot-show-retitle-ac)
+    (should (equal "Second" (nth 2 (car prompts))))
+    (should (equal '(("update" "ty-01aaaaaaaa" "--ac" "3"
+                      "--retitle" "Second, reworded" "--json"))
+                   (knot-test--argvs "update")))
+    (should (= 1 mutations))))
+
+(ert-deftest knot-test-retitle-ac-off-criterion-line-is-user-error ()
+  (knot-test--retitling (knot-test--ok '((id . "ty-01aaaaaaaa"))) "New"
+    (goto-char (point-min))
+    (should-error (call-interactively #'knot-show-retitle-ac) :type 'user-error)
+    (should-not prompts)
+    (should-not (knot-test--argvs "update"))))
+
+(ert-deftest knot-test-retitle-ac-blank-input-writes-nothing ()
+  (knot-test--retitling (knot-test--ok '((id . "ty-01aaaaaaaa"))) "  "
+    (knot-test--goto-criterion 1)
+    (should-error (call-interactively #'knot-show-retitle-ac) :type 'user-error)
+    (should-not (knot-test--argvs "update"))
+    (should (= 0 mutations))))
+
+(ert-deftest knot-test-retitle-ac-unchanged-input-writes-nothing ()
+  (knot-test--retitling (knot-test--ok '((id . "ty-01aaaaaaaa"))) "First"
+    (knot-test--goto-criterion 1)
+    (call-interactively #'knot-show-retitle-ac)
+    (should-not (knot-test--argvs "update"))
+    (should (= 0 mutations))))
+
+(ert-deftest knot-test-retitle-ac-refusal-shows-message-and-keeps-buffer ()
+  (knot-test--retitling (knot-test--error "duplicate_acceptance_title") "First"
+    (knot-test--goto-criterion 2)
+    (let ((before (buffer-string))
+          (err (should-error (call-interactively #'knot-show-retitle-ac)
+                             :type 'user-error)))
+      (should (string-match-p "duplicate_acceptance_title message"
+                              (cadr err)))
+      (should (equal before (buffer-string)))
+      (should (= 0 mutations)))))
+
+(ert-deftest knot-test-retitle-ac-bindings ()
+  (should (eq #'knot-show-retitle-ac (keymap-lookup knot-show-mode-map "r")))
+  (should (eq 'knot-show-retitle-ac
+              (alist-get "r" (alist-get 'knot-show-mode-map knot-evil--bindings)
+                         nil nil #'equal))))
 
 (ert-deftest knot-test-minimum-cli-version ()
   (should (equal "0.15.0" (default-value 'knot-minimum-cli-version))))
