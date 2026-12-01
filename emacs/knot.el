@@ -103,7 +103,7 @@ Resolved via `executable-find' at call time."
   :type 'string
   :group 'knot)
 
-(defcustom knot-minimum-cli-version "0.15.0"
+(defcustom knot-minimum-cli-version "0.16.0"
   "Lowest knot CLI version knot.el is known to work with.
 knot.el warns when the running CLI is older."
   :type 'string

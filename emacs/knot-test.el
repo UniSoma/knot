@@ -818,7 +818,7 @@ ANSWER.  BODY sees `prompts' as `knot-test--with-prompts' does and
                          nil nil #'equal))))
 
 (ert-deftest knot-test-minimum-cli-version ()
-  (should (equal "0.15.0" (default-value 'knot-minimum-cli-version))))
+  (should (equal "0.16.0" (default-value 'knot-minimum-cli-version))))
 
 (provide 'knot-test)
 ;;; knot-test.el ends here

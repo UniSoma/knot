@@ -12,9 +12,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added/Changed/Fixed/Removed
+
+## [0.16.0] - 2026-12-01
+
 ### Added
 
 - **`knot update --ac <n> --retitle "<title>"` rewords an acceptance criterion in place.** The criterion keeps its position and its done state, so the numbers `knot show` prints for the others don't move. Rewording used to mean `--remove-ac` plus `--add-ac`, which put the new wording at the end, unchecked, and renumbered everything after it. `--retitle` takes exactly one `--ac`, by ordinal or exact title, and composes with `--done` / `--undone` in the same write. It exits 1 and writes nothing when another criterion already has the new title, when a title selector matches more than one criterion, or when the new title is blank. In the apply order it runs with the flip, after `--add-ac` and before `--remove-ac`.
+- **`knot.el` reads and writes documents.** A ticket's show buffer gains a `## Documents` section with one line per document. `RET` on a line opens a read-only document buffer with the title, type, owning ticket, timestamps and markdown body. `+` on the section, or `D` in the add transient, opens a capture whose body becomes the new document. In the document buffer, `e` replaces the body, `,` opens a transient to retitle, retype or edit the body, and `K` deletes after a y/n prompt. `-` on a document line in the show buffer deletes too. Under `knot-evil-mode`, `M` opens the document transient.
+- **`knot.el` opens a document id as the document.** `knot-find-id-at-point` and id buttons used to stop at the owning ticket's part of the id and open the ticket.
+- **`knot.el` list views show a `DOCS` column** naming each row's document types. As in the CLI, the column appears only when some row in the view owns a document.
+- **`knot.el` explains document refusals.** A delete refused because the ticket owns documents lists them beside the referrers, and the `--cascade` prompt counts both. A start or close refused by `:required-docs` names the missing document types, where the CLI message only counts them.
+- **`r` on an acceptance criterion in the `knot.el` show buffer retitles it** through `knot update --ac <n> --retitle`. The criterion keeps its position and its done state.
+
+### Changed
+
+- **`knot.el` requires knot 0.16.0.** `knot-minimum-cli-version` rises from 0.3.0, because documents need 0.15.0 and retitling needs 0.16.0. With an older CLI, `knot.el` warns.
 
 ## [0.15.0] - 2026-09-28
 

@@ -274,7 +274,7 @@ buffers; use `k` for up-line.
 for a new title starting from the current one and sends `knot update
 --ac <n> --retitle`. The criterion keeps its position and its done
 state. A blank title is refused, and an unchanged one writes
-nothing. Under `knot-evil-mode`, `r` shadows evil's `evil-replace`,
+nothing. Retitling needs knot CLI 0.16.0 or later. Under `knot-evil-mode`, `r` shadows evil's `evil-replace`,
 which has nothing to replace in a read-only buffer.
 
 `K` in both `knot-list-mode` and `knot-show-mode` calls
