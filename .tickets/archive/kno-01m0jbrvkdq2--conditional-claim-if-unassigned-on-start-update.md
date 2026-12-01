@@ -6,7 +6,7 @@ type: feature
 priority: 2
 mode: afk
 created: '2026-08-21T14:32:03.935591783Z'
-updated: '2026-08-21T15:34:20.701140865Z'
+updated: '2026-12-01T00:39:28.167197440Z'
 closed: '2026-08-21T15:34:20.701140865Z'
 parent: kno-01m0jbrv6wbe
 tags:
@@ -21,8 +21,6 @@ acceptance:
   done: true
 - title: Help for start/update/listings and the skill describe the predicate and the empty-assignee filter
   done: true
-links:
-- kno-01kqgqaxzx98
 ---
 
 ## Description
