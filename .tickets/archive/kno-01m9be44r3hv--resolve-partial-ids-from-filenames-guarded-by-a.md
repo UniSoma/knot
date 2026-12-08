@@ -6,7 +6,7 @@ type: task
 priority: 2
 mode: afk
 created: '2026-12-08T18:19:46.307674101Z'
-updated: '2026-12-08T18:52:01.712308819Z'
+updated: '2026-12-08T19:08:03.742303420Z'
 closed: '2026-12-08T18:52:01.712308819Z'
 tags:
 - perf
@@ -24,6 +24,9 @@ acceptance:
   done: true
 - title: Read commands on proj-5000 print output byte-identical to knot@32b8500; `bb test` and `clj-kondo --lint src test` pass
   done: true
+links:
+- kno-01m9bgwbqg5c
+- kno-01m9bgwj8zqk
 ---
 
 ## Description
