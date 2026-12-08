@@ -6,13 +6,13 @@ type: bug
 priority: 2
 mode: hitl
 created: '2026-12-08T19:33:10.033509652Z'
-updated: '2026-12-08T20:01:14.750691836Z'
+updated: '2026-12-08T20:34:41.485999111Z'
 tags:
 - install
 - triage
 acceptance:
 - title: 30 parallel `knot list` calls, repeated 10 times in a scratch project, give no classpath failures through the `knot` on PATH
-  done: false
+  done: true
 - title: The chosen fix (upstream bbin report or knot install change) is recorded on this ticket, with a link if upstream
   done: false
 ---
@@ -57,11 +57,24 @@ So two parallel calls fail rarely; the odds grow with fan-out.
 
 ### Open questions
 
-- Fix where: report to bbin (unique temp name via `fs/create-temp-file`, or write to a temp name and rename), install knot another way (a plain shell wrapper running `bb -cp <root>/src:<root>/resources -m knot.main`), or both?
 - Until a fix lands, does the "one knot call at a time" rule live on the wiki (the user's call on entry 4), with no change to the knot skill?
+
+### Decisions
+
+Settled by the user (2026-12-08, in the session, answering "where should the fix go: (a) report upstream, (b) replace the sandbox's bbin wrappers with plain shell wrappers, (c) both"): "(c) you save the text in the wiki, under a section of stuff I need to do. I'll post an issue on the bbin repo later".
+
+- Both. The sandbox's bbin wrappers for knot, clj-surgeon, clj-nrepl-eval, clj-paren-repair and clj-paren-repair-claude-hook in `/usr/local/share/bbin/bin/` become plain `sh` wrappers: `exec bb --deps-root <root> --config /usr/local/share/bbin/config/<name>.edn -m <ns> -- "$@"`. Each config file holds the deps map the bbin wrapper wrote to `/tmp`, so the classpath stays the same, and nothing rewrites the file at run time.
+- The bbin issue text is drafted by the agent and posted by the user; its link goes on this ticket once it exists.
+- knot's source does not change.
+- The replacement lives in the container only: the `pre_start` step `bbin install .` in `.aishell/config.yaml` rewrites knot's wrapper at each sandbox start, and the `bbin install` lines in `.aishell/Dockerfile` restore the clj-* wrappers when the image is rebuilt.
+- Make the replacement durable (user, 2026-12-08, picking option (b) of "pre_start writes the plain knot wrapper, a Dockerfile step after the managed block replaces the clj-* wrappers, and docs/agents/testing.md's 'Which knot runs' line is corrected"). `.aishell/plain-bbin-wrappers.bb` rewrites named bbin wrappers into the plain form, reading the root, main opts and deps from what bbin wrote. `pre_start` runs it for knot after `bbin install .`, and a Dockerfile step after the managed clojure block runs it for the four clj-* wrappers.
 
 ## Notes
 
 **2026-12-08T20:01:14.750691836Z**
 
 The race is not knot-specific: on 2026-12-08 clj-surgeon, also installed through bbin, failed with "Could not locate clj_surgeon/core.clj on classpath" while other bb commands ran beside it. A fix should cover every bbin-installed tool (bbin's temp config naming, or how the tools are installed), not knot alone.
+
+**2026-12-08T20:34:41.485999111Z**
+
+Wrappers made durable through .aishell/plain-bbin-wrappers.bb (pre_start for knot, a Dockerfile step for the clj-* tools). With the plain knot wrapper that pre_start now writes, 10 waves of 30 parallel `knot list` in a scratch project gave 0 failures in 300 calls. The image rebuild is not yet verified from inside the sandbox.

@@ -116,3 +116,11 @@ RUN bbin install https://github.com/realgenekim/clj-surgeon.git --git/sha "${CLJ
 # :ls, :declares, and :fix-declares run clj-kondo through this gate and refuse without it.
 ENV CLJ_SURGEON_CLJ_KONDO_ADMISSION=/usr/local/bin/clj-kondo-admission
 # <<< clojure (managed) <<<
+
+# bbin 0.2.5's wrappers share one /tmp config file, so parallel calls fail
+# (knot ticket kno-01m9bjah8h57). Rewrite the ones the block above installed
+# as plain sh wrappers; config.yaml's pre_start does the same for knot.
+# aishell rebuilds when this Dockerfile changes, not when the script does.
+COPY .aishell/plain-bbin-wrappers.bb /usr/local/share/bbin/plain-bbin-wrappers.bb
+RUN bb /usr/local/share/bbin/plain-bbin-wrappers.bb clj-surgeon clj-nrepl-eval clj-paren-repair clj-paren-repair-claude-hook; \
+    clj-surgeon --version

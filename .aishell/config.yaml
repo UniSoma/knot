@@ -1,5 +1,6 @@
 pre_start:
   - "bbin install ."
+  - "bb .aishell/plain-bbin-wrappers.bb knot"
   - "bb nrepl-server 7888 &"
 
 mounts:

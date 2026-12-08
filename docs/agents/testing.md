@@ -28,7 +28,7 @@ Documentation-only commits ship without it. Prose carries no coverage and no lin
 
 ## Which knot runs
 
-`knot` on PATH runs this checkout. It is a bbin wrapper whose deps point at this directory through `:local/root` (see `$(which knot)`). Your uncommitted edits are what it runs, so comparing it with your working tree compares the tree with itself.
+`knot` on PATH runs this checkout. At each sandbox start, `pre_start` in `.aishell/config.yaml` runs `bbin install .`, then `.aishell/plain-bbin-wrappers.bb` replaces the bbin wrapper with a plain `sh` one that runs `bb` with deps pointing at this directory through `:local/root` (see `$(which knot)`). bbin 0.2.5's own wrapper writes that deps config to a `/tmp` file with the same name in every process, so parallel knot calls failed (kno-01m9bjah8h57). Your uncommitted edits are what it runs, so comparing it with your working tree compares the tree with itself.
 
 To compare against an earlier commit, check that commit out in a worktree and run its code from the repo root:
 
