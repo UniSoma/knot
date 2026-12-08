@@ -7,6 +7,7 @@
             [cheshire.core :as json]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [knot.test-support :refer [with-tmp]]
             [knot.ticket :as ticket]))
 
 (def ^:private project-root
@@ -18,12 +19,6 @@
   (str (fs/path project-root "src")
        java.io.File/pathSeparator
        (fs/path project-root "resources")))
-
-(defmacro with-tmp [bind & body]
-  `(let [tmp# (str (fs/create-temp-dir))
-         ~bind tmp#]
-     (try ~@body
-          (finally (fs/delete-tree tmp#)))))
 
 (defn- run-knot
   "Run `knot <args...>` with `cwd` as the working directory. Returns

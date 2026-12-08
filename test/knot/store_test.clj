@@ -4,13 +4,8 @@
             [clojure.test :refer [deftest is testing]]
             [knot.doc :as doc]
             [knot.store :as store]
+            [knot.test-support :refer [with-tmp]]
             [knot.ticket :as ticket]))
-
-(defmacro with-tmp [bind & body]
-  `(let [tmp# (str (fs/create-temp-dir))
-         ~bind tmp#]
-     (try ~@body
-          (finally (fs/delete-tree tmp#)))))
 
 (defn- droot
   "The default document corpus root for a sandbox project. `:docs-dir` is

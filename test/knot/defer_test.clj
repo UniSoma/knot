@@ -10,13 +10,8 @@
             [knot.check :as check]
             [knot.cli :as cli]
             [knot.config :as config]
-            [knot.store :as store]))
-
-(defmacro with-tmp [bind & body]
-  `(let [tmp# (str (fs/create-temp-dir))
-         ~bind tmp#]
-     (try ~@body
-          (finally (fs/delete-tree tmp#)))))
+            [knot.store :as store]
+            [knot.test-support :refer [with-tmp]]))
 
 (defn- ctx
   ([root] (ctx root {}))

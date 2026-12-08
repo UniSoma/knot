@@ -22,16 +22,11 @@
             [babashka.process :as p]
             [cheshire.core :as json]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is testing]]))
+            [clojure.test :refer [deftest is testing]]
+            [knot.test-support :refer [with-tmp]]))
 
 (def ^:private project-root
   (or (System/getProperty "user.dir") "."))
-
-(defmacro ^:private with-tmp [bind & body]
-  `(let [tmp# (str (fs/create-temp-dir))
-         ~bind tmp#]
-     (try ~@body
-          (finally (fs/delete-tree tmp#)))))
 
 (defn- run-knot
   "Run `knot <args...>` with `cwd` as the working directory. Returns

@@ -3,16 +3,11 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [knot.config :as config]
-            [knot.store :as store]))
+            [knot.store :as store]
+            [knot.test-support :refer [with-tmp]]))
 
 (defn- mkdir-p! [path]
   (fs/create-dirs path))
-
-(defmacro ^:private with-tmp [bind & body]
-  `(let [tmp# (str (fs/create-temp-dir))
-         ~bind tmp#]
-     (try ~@body
-          (finally (fs/delete-tree tmp#)))))
 
 (deftest defaults-test
   (testing "default config carries the v0 schema defaults"

@@ -9,14 +9,9 @@
             [knot.config :as config]
             [knot.git :as git]
             [knot.store :as store]
+            [knot.test-support :refer [with-tmp]]
             [knot.ticket :as ticket]
             [knot.version :as version]))
-
-(defmacro with-tmp [bind & body]
-  `(let [tmp# (str (fs/create-temp-dir))
-         ~bind tmp#]
-     (try ~@body
-          (finally (fs/delete-tree tmp#)))))
 
 (defn- ctx [project-root]
   (merge (config/defaults)
