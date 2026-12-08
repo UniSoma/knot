@@ -1638,6 +1638,62 @@
         (is (not (str/includes? out "A task"))
             "task-type ticket filtered out of recently_closed section")))))
 
+(deftest prime-corrupt-ticket-end-to-end-test
+  ;; One unparseable ticket file must not make prime report that the
+  ;; project is missing: prime still renders from the tickets that parse,
+  ;; names the bad file, and keeps the SessionStart exit-0 contract.
+  (let [seed! (fn [tmp]
+                (run-knot tmp "init" "--prefix" "kno")
+                (run-knot tmp "create" "Good one")
+                (let [bad-id (id-of-create (:out (run-knot tmp "create" "Will be corrupt")))
+                      bad    (first (fs/glob (fs/path tmp ".tickets") (str bad-id "--*.md")))]
+                  (spit (str bad) "---\nid: [unclosed\ntitle: \"broken\n---\nbody\n")
+                  (str (fs/file-name bad))))]
+    (testing "text: the project is found and the bad file is named"
+      (with-tmp tmp
+        (let [bad-name (seed! tmp)
+              {:keys [exit out err]} (run-knot tmp "prime")]
+          (is (zero? exit) (str "prime err=" err))
+          (is (not (str/includes? out "No Knot project was discovered")))
+          (is (str/includes? out "prefix: kno"))
+          (is (str/includes? out "live: 1"))
+          (is (str/includes? out "Good one"))
+          (is (str/includes? out bad-name)))))
+
+    (testing "--json: ok envelope with project.parse_errors naming the bad file"
+      (with-tmp tmp
+        (let [bad-name (seed! tmp)
+              {:keys [exit out err]} (run-knot tmp "prime" "--json")
+              {:keys [ok data]} (json/parse-string (str/trim out) true)
+              project (:project data)]
+          (is (zero? exit) (str "prime --json err=" err))
+          (is (true? ok))
+          (is (true? (:found project)))
+          (is (= "kno" (:prefix project)))
+          (is (= 1 (:live_count project)))
+          (is (= 1 (count (:parse_errors project))))
+          (let [{:keys [path message]} (first (:parse_errors project))]
+            (is (fs/absolute? path) "ADR 0016: JSON paths are absolute")
+            (is (str/ends-with? path bad-name))
+            (is (not (str/blank? message)))))))
+
+    (testing "--json: a project whose tickets all parse reports parse_errors []"
+      (with-tmp tmp
+        (run-knot tmp "create" "Good one")
+        (let [{:keys [out]} (run-knot tmp "prime" "--json")]
+          (is (= [] (get-in (json/parse-string (str/trim out) true)
+                            [:data :project :parse_errors]))))))
+
+    (testing "--json survives the fallback: an unresolvable --parent answers with the no-project envelope"
+      (with-tmp tmp
+        (run-knot tmp "create" "Some ticket")
+        (let [{:keys [exit out]} (run-knot tmp "prime" "--json" "--parent" "kno-ghost")
+              {:keys [ok data]} (json/parse-string (str/trim out) true)]
+          (is (zero? exit))
+          (is (true? ok))
+          (is (false? (get-in data [:project :found])))
+          (is (not (contains? (:project data) :parse_errors))))))))
+
 (deftest prime-parent-filter-end-to-end-test
   (testing "prime --parent scopes the primer to the direct children of the resolved id"
     (with-tmp tmp

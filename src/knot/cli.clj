@@ -1972,9 +1972,9 @@
   "Render the agent context primer for the project. Returns a string for
    the markdown text or JSON payload. Pair with `main/prime-handler`,
    which wraps the call in a try/catch to honour the always-exit-0
-   contract for the global Claude Code `SessionStart` hook — `prime-cmd`
-   itself can still propagate exceptions from `store/load-all` on a
-   corrupted ticket file.
+   contract for the global Claude Code `SessionStart` hook. A ticket file
+   that does not parse is left out of the primer and listed under
+   `:project :parse-errors`, so one such file cannot hide the project.
 
    `ctx` carries the usual project context plus `:project-found?` (set
    when the walk-up discovery hit a `.knot.edn`/`.tickets/` marker) and
@@ -2018,7 +2018,8 @@
     (let [{:keys [project-root tickets-dir terminal-statuses active-status
                   deferred-status prefix project-name now afk-mode docs-root]}
           (resolve-ctx ctx)
-          all          (store/load-all project-root tickets-dir)
+          {all :tickets parse-errors :parse-errors}
+          (store/load-all-reporting project-root tickets-dir)
           archive-cnt  (count-archive all terminal-statuses)
           live-cnt     (- (count all) archive-cnt)
           ;; Deferred tickets leave Ready, so the header counts them: parked
@@ -2071,7 +2072,8 @@
                                            :name          project-name
                                            :live-count    live-cnt
                                            :archive-count archive-cnt
-                                           :deferred-count deferred-cnt}
+                                           :deferred-count deferred-cnt
+                                           :parse-errors   parse-errors}
                         :in-progress      in-progress*
                         :ready-to-close   ready-to-close*
                         :ready            ready-shown

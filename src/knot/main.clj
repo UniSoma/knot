@@ -1390,9 +1390,11 @@
    Knot project — the renderer emits a fallback preamble pointing at
    `knot init`. Argument-parsing errors — and an unresolvable `--parent`
    — fall back to a minimal primer so the command stays safe to wire
-   into a global SessionStart hook."
+   into a global SessionStart hook. That fallback is JSON whenever argv
+   holds `--json`, read before any parsing that can throw."
   [argv]
-  (let [out (try
+  (let [json? (boolean (some #{"--json"} argv))
+        out (try
               (let [{:keys [value-opts argv]} (extract-value-flags
                                                argv
                                                (get help/registry :prime))
@@ -1413,7 +1415,7 @@
                 ;; Argument-parsing or unexpected failure: degrade to a
                 ;; no-project primer rather than exit non-zero. SessionStart
                 ;; safety is the contract — never break the agent's session.
-                (cli/prime-cmd {:project-found? false} {})))]
+                (cli/prime-cmd {:project-found? false} {:json? json?})))]
     (println-out out)))
 
 (defn- usage

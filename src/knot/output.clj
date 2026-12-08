@@ -1,7 +1,8 @@
 (ns knot.output
   "Renderers: human (markdown/text + ANSI), JSON, dep-tree.
    stdout = data; stderr = warnings/errors."
-  (:require [babashka.process :as p]
+  (:require [babashka.fs :as fs]
+            [babashka.process :as p]
             [cheshire.core :as json]
             [clojure.string :as str]
             [knot.acceptance :as acceptance]
@@ -935,10 +936,24 @@ before issuing other Knot commands.")
          (if (some? deferred-count) (str "deferred: " deferred-count "\n") "")
          "archive: " (or archive-count 0) "\n")))
 
+(defn- prime-parse-errors-section
+  "Render the notice for ticket files that did not parse, one line per file
+   with the first line of its parse message, or \"\" when every file parsed."
+  [parse-errors]
+  (if (empty? parse-errors)
+    ""
+    (str "## Unparseable tickets\n\n"
+         "These files did not parse and are left out of this primer. "
+         "Run `knot check` for the full errors.\n\n"
+         (apply str (for [{:keys [path message]} parse-errors]
+                      (str "- " path ": " (first (str/split-lines (str message))) "\n")))
+         "\n")))
+
 (defn prime-text
   "Render the directive markdown primer for the `prime` command:
      1. Directive preamble (or `knot init` directive when no project found)
-     2. `## Project` metadata
+     2. `## Project` metadata, then `## Unparseable tickets` naming each
+        ticket file that did not parse (omitted when every file parsed)
      3. `## In Progress` ticket lines (omitted entirely when no tickets are
         in the project's active lane — empty heading is dead weight on
         every quiet session)
@@ -1006,6 +1021,7 @@ before issuing other Knot commands.")
         recently-closed-block (prime-recently-closed-section recently-closed)]
     (str preamble "\n\n"
          (prime-project-section project) "\n"
+         (prime-parse-errors-section (:parse-errors project))
          in-progress-block
          ready-to-close-block
          (prime-section "Ready"
@@ -1041,14 +1057,20 @@ before issuing other Knot commands.")
   "Project the project metadata into a JSON-friendly map with snake_case
    keys. `:name` is omitted entirely when not provided so consumers
    distinguish 'no name' from 'empty name'; `:deferred_count` is omitted
-   when the project has no deferred status."
-  [{:keys [found? prefix name live-count archive-count deferred-count]}]
+   when the project has no deferred status. `:parse_errors` lists each
+   ticket file that did not parse as `{:path :message}`; it is present
+   whenever the project was found."
+  [{:keys [found? prefix name live-count archive-count deferred-count parse-errors]}]
   (cond-> {:found       (boolean found?)
            :prefix      (or prefix "")
            :live_count  (or live-count 0)
            :archive_count (or archive-count 0)}
     (and name (not (str/blank? name))) (assoc :name name)
-    (some? deferred-count)             (assoc :deferred_count deferred-count)))
+    (some? deferred-count)             (assoc :deferred_count deferred-count)
+    found?                             (assoc :parse_errors (mapv (fn [{:keys [path message]}]
+                                                                    {:path    (fs/unixify path)
+                                                                     :message message})
+                                                                  parse-errors))))
 
 (defn- jsonify-recently-closed
   "Project a recently-closed entry (already in `{:id :title :closed

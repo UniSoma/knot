@@ -371,6 +371,22 @@
   [project-root tickets-dir]
   (map-in-parallel parse-file (ticket-files project-root tickets-dir)))
 
+(defn load-all-reporting
+  "Load every ticket file as `load-all` does, but report a file that does
+   not parse instead of throwing. Returns
+   `{:tickets [...] :parse-errors [{:path s :message s}]}`, each vector in
+   filename order."
+  [project-root tickets-dir]
+  (let [results (map-in-parallel
+                 (fn [path]
+                   (try {:ticket (parse-file path)}
+                        (catch Exception e
+                          {:error {:path    (str path)
+                                   :message (or (.getMessage e) (str e))}})))
+                 (ticket-files project-root tickets-dir))]
+    {:tickets      (into [] (keep :ticket) results)
+     :parse-errors (into [] (keep :error) results)}))
+
 (defn- id-suffix
   "Return the post-prefix ULID portion of a ticket id (everything after
    the first `-`), or nil when the id is malformed/missing."
