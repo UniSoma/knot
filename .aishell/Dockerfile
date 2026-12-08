@@ -54,6 +54,17 @@ RUN mkdir -p /usr/local/share/emacs/site-lisp/elpa; \
       "(package-initialize)" \
       > /usr/local/share/emacs/site-lisp/site-start.el
 
+# resvg renders SVG to PNG; hyperfine and GNU time (/usr/bin/time) benchmark commands.
+RUN apt-get update; \
+    apt-get install -y --no-install-recommends \
+      resvg \
+      hyperfine \
+      time; \
+    rm -rf /var/lib/apt/lists/*; \
+    resvg --version; \
+    hyperfine --version; \
+    /usr/bin/time --version
+
 # GitHub CLI for PR review and merge. Auth comes from GH_TOKEN, passed through
 # by config.yaml; the token is a fine-grained PAT scoped to UniSoma/knot.
 ARG GH_VERSION=2.101.0
