@@ -45,7 +45,7 @@ A live (non-terminal) ticket whose every `:deps` entry is in a terminal status. 
 A live ticket with at least one non-terminal `:deps` entry. A **Deferred** dep is non-terminal, so it blocks like any other.
 
 **Deferred**:
-A live ticket parked on purpose: sound, but not to be worked now. It sits in the project's deferred status, a lifecycle position like any other status, so a ticket can't be deferred and in progress at once. Deferred is not terminal: the ticket stays in the live directory, still blocks its dependents through `:deps`, still holds its umbrella open, and still counts in the live graph metrics. What deferral changes is what the views show by default: they leave deferred tickets out unless the deferred status is asked for by name. Deferring an umbrella defers its whole live subtree, and undeferring it brings the subtree back. Each ticket carries its own deferred status, and no ticket inherits it from its parent at read time. Undeferring returns a ticket to the intake status. A ticket can also be started or closed straight from deferred.
+A live ticket parked on purpose: sound, but not to be worked now. A project has a deferred status only when it lists one in its statuses; without it, deferral is off and nothing can be deferred. It sits in the project's deferred status, a lifecycle position like any other status, so a ticket can't be deferred and in progress at once. Deferred is not terminal: the ticket stays in the live directory, still blocks its dependents through `:deps`, still holds its umbrella open, and still counts in the live graph metrics. What deferral changes is what the views show by default: they leave deferred tickets out unless the deferred status is asked for by name. Deferring an umbrella defers its whole live subtree, and undeferring it brings the subtree back. Each ticket carries its own deferred status, and no ticket inherits it from its parent at read time. Undeferring returns a ticket to the intake status. A ticket can also be started or closed straight from deferred.
 _Avoid_: "stash" / "stashed" (suggests git's stack and pop), "icebox", "someday", "parked" as the status name (fine in prose), "archived" (deferred tickets are live; the archive holds only terminal ones), "snoozed" (there is no wake-up date; a ticket leaves deferral only by an explicit transition).
 
 **Referrer**:
@@ -81,6 +81,10 @@ One of the four listings — `list`, `ready`, `blocked`, `closed` — as a whole
 _Avoid_: "source" (the code's name for where a view starts, not the view itself), "listing" as a countable noun ("the four listings" — say "the four views"; "listing" is the act), "report" / "query" (a view is a command's output shape, not an ad-hoc question), "the closed list" (say "the closed view" — "list" is a different view).
 
 ### Ticket lifecycle
+
+**Intake status**:
+The status a new ticket starts in, and the one a reopened or undeferred ticket returns to: the first of the project's statuses that is neither the active status, the deferred status, nor terminal.
+_Avoid_: "open" as the name of the lane (it is only the default intake status); "backlog".
 
 **Acceptance criterion**:
 One checkable line in a ticket's `acceptance` list, a title and a done state, which the acceptance gate requires checked before the ticket can go terminal. A criterion is addressed by its position (the number `knot show` prints beside it) or by its exact title, which no other criterion on the same ticket carries; rewording it keeps both its position and its done state.
