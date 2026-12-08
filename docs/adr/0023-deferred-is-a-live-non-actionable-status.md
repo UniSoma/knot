@@ -6,6 +6,8 @@ We add a **deferred** status, named by a single `:deferred-status` config key (d
 
 Amended 2026-12-08: when `:deferred-status` is not set and `:statuses` doesn't list `"deferred"`, deferral is off. The config loads, `defer` and `undefer` refuse with an error that says how to turn it on, the views don't change, and `knot info` reports deferral as off. A `:deferred-status` the user sets explicitly must appear in `:statuses`.
 
+Amended 2026-12-08: an explicit `:deferred-status nil` also turns deferral off, whatever `:statuses` lists.
+
 Deferring an umbrella cascades **at write time** down `:parent` (never `:deps` or `:links`). Every live descendant is written as deferred, undeferring cascades back to the intake status, and the move is refused when a descendant is in progress. The cascade belongs to the transition, like the transition gates: `defer`, `status <id> deferred` and `update --status deferred` all trigger it. A ticket may also go straight from deferred to closed (treated as intake → terminal by the gates) or to in progress, neither of which cascades. `knot check` warns about two states this allows without forbidding: a non-deferred child under a deferred umbrella, and a non-deferred ticket that depends on a deferred one.
 
 ## Considered options

@@ -46,8 +46,8 @@ route into `closed` needs one.
 ## Deferral
 
 A project turns deferral on by listing its deferred status in `:statuses` (`"deferred"` unless `:deferred-status` names
-another); `knot info` reports it, or that deferral is off. With it off, `defer` and `undefer` refuse and the views
-behave as they always did.
+another). `:deferred-status nil` turns it off whatever `:statuses` lists. `knot info` reports the deferred status, or
+that deferral is off. With it off, `defer` and `undefer` refuse and the views behave as they always did.
 
 A move into the deferred status cascades down `:parent` to every live descendant, whichever command makes it: `defer`,
 `status <id> deferred` or `update --status deferred`. A move from the deferred status back to the intake status

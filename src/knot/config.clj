@@ -28,12 +28,13 @@
    :required-docs     {}})
 
 (defn with-deferred-status
-  "Settle `:deferred-status` in a merged config. A non-nil value is the
-   user's explicit choice and stays as it is. Otherwise the deferred
+  "Settle `:deferred-status` in a merged config. A key the map carries,
+   nil included, is the user's explicit choice and stays as it is: nil
+   turns deferral off whatever `:statuses` lists. Otherwise the deferred
    status is \"deferred\" when `:statuses` lists it, and nil (deferral
    off) when it doesn't (ADR 0023)."
   [cfg]
-  (if (some? (:deferred-status cfg))
+  (if (contains? cfg :deferred-status)
     cfg
     (assoc cfg :deferred-status
            (when (some #{"deferred"} (:statuses cfg)) "deferred"))))
@@ -146,7 +147,8 @@
                        " and can't be terminal, the active status "
                        (pr-str active-status) ", or the first status that is"
                        " neither (" (pr-str intake) "): list the intake"
-                       " status before it")}))))
+                       " status before it, or set :deferred-status nil to"
+                       " turn deferral off")}))))
 
 (defn validate!
   "Throw with a clear message when any value in `merged` (defaults + user
@@ -270,7 +272,8 @@
    values throw with a clear message. Returns the merged map.
    `:deferred-status`, when the file doesn't set it, is settled against
    the merged `:statuses` (`with-deferred-status`), so a file whose
-   `:statuses` omits \"deferred\" turns deferral off."
+   `:statuses` omits \"deferred\" turns deferral off. A file that sets
+   it to nil turns deferral off too."
   [root]
   (let [path (fs/path root ".knot.edn")
         defs (defaults)]

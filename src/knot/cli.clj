@@ -117,8 +117,8 @@
    `:assignee` wins; else `:default-assignee` from config when that key is
    present (even with a nil value, which means \"no default — do not
    consult git\"); else git `user.name`. `:deferred-status`, when ctx
-   leaves it nil, is settled against the merged `:statuses`, not taken
-   from the defaults."
+   doesn't carry the key, is settled against the merged `:statuses`, not
+   taken from the defaults; a nil the ctx carries keeps deferral off."
   [ctx]
   (let [defaults (dissoc (config/defaults) :deferred-status)
         merged   (merge defaults
@@ -823,9 +823,11 @@
   [{:keys [deferred-status]} cmd-name]
   (when-not deferred-status
     (throw (ex-info (str "deferral is off in this project, so " cmd-name
-                         " has nothing to do: add \"deferred\" to :statuses"
-                         " in .knot.edn (or set :deferred-status to a status"
-                         " :statuses lists) to turn it on")
+                         " has nothing to do: to turn it on, list a deferred"
+                         " status in :statuses in .knot.edn (\"deferred\", or"
+                         " the one :deferred-status names; not terminal, the"
+                         " active status or the intake status) and remove any"
+                         " :deferred-status nil")
                     {:invalid-argument :deferral-off}))))
 
 (defn- run-plans!
@@ -2321,7 +2323,8 @@
      "\n"
      " ;; \"deferred\" parks tickets that are sound but not for now: `knot\n"
      " ;; defer` moves a ticket there, and list, ready, blocked and prime\n"
-     " ;; hide it unless --status names it. Remove it to turn deferral off.\n"
+     " ;; hide it unless --status names it. Remove it, or set\n"
+     " ;; :deferred-status nil, to turn deferral off.\n"
      " ;; To park tickets under another name, list that status here and\n"
      " ;; name it with :deferred-status.\n"
      " ;; :deferred-status \"deferred\"\n"

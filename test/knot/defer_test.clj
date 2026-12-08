@@ -307,6 +307,65 @@
       (is (not (str/includes? (cli/prime-cmd (ctx tmp (merge off {:project-found? true})) {})
                               "deferred:"))))))
 
+(defn- disk-ctx
+  "A command context built the way `knot.main` builds one: from the
+   .knot.edn written to `root`, so an explicit nil key reaches the
+   commands as the file wrote it."
+  [root edn]
+  (spit (str (fs/path root ".knot.edn")) (pr-str edn))
+  (merge (config/load-config root)
+         {:project-root root
+          :prefix       "kno"
+          :now          "2026-12-08T10:00:00Z"
+          :assignee     nil}))
+
+(deftest explicit-nil-deferred-status-turns-deferral-off-test
+  (testing "explicit nil with \"deferred\" listed: deferral is off"
+    (with-tmp tmp
+      (is (nil? (:deferred-status
+                 (disk-ctx tmp {:statuses ["open" "in_progress" "deferred" "closed"]
+                                :deferred-status nil}))))))
+  (testing "explicit nil with \"deferred\" terminal: the config loads, deferral off"
+    (with-tmp tmp
+      (let [c (disk-ctx tmp {:statuses          ["open" "in_progress" "deferred" "closed"]
+                             :terminal-statuses #{"closed" "deferred"}
+                             :deferred-status   nil})]
+        (is (nil? (:deferred-status c)))
+        (is (nil? (config/deferred-status-issue c)))
+        (is (nil? (get-in (cheshire/parse-string (cli/info-cmd c {:json? true}) true)
+                          [:data :allowed_values :deferred_status])))
+        (let [id (mk! tmp "T" {} {:statuses          (:statuses c)
+                                  :terminal-statuses (:terminal-statuses c)
+                                  :deferred-status   nil})]
+          (is (some #{"archive"}
+                    (map str (fs/components (str (cli/status-cmd c {:id id :status "deferred"})))))
+              "a terminal \"deferred\" archives like any terminal status")))))
+  (testing "defer and undefer refuse, and nothing is written"
+    (with-tmp tmp
+      (let [c      (disk-ctx tmp {:statuses ["open" "in_progress" "deferred" "closed"]
+                                  :deferred-status nil})
+            id     (mk! tmp "T" {} {:statuses (:statuses c) :deferred-status nil})
+            before (snapshot tmp)]
+        (doseq [f [#(cli/defer-cmd c {:ids [id]})
+                   #(cli/undefer-cmd c {:ids [id]})]]
+          (let [e (refusal f)]
+            (is (= :deferral-off (:invalid-argument (ex-data e))))
+            (is (str/includes? (str (ex-message e)) ":deferred-status nil")
+                "the error names the explicit nil as a way deferral is off")))
+        (is (= before (snapshot tmp))))))
+  (testing "a ticket in \"deferred\" is an ordinary ticket: the views show it, prime counts nothing"
+    (with-tmp tmp
+      (let [c (disk-ctx tmp {:statuses ["open" "in_progress" "deferred" "closed"]
+                             :deferred-status nil})
+            a (mk! tmp "A" {} {:statuses (:statuses c) :deferred-status nil})]
+        (cli/status-cmd c {:id a :status "deferred"})
+        (is (= #{a} (ids-of (cli/view-cmd :list c {:json? true}))))
+        (is (not (contains? (:project (:data (cheshire/parse-string
+                                              (cli/prime-cmd (assoc c :project-found? true)
+                                                             {:json? true})
+                                              true)))
+                            :deferred_count)))))))
+
 (deftest deferred-ticket-stays-in-the-graph-test
   (with-tmp tmp
     (let [parent (mk! tmp "P")

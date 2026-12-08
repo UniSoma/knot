@@ -415,7 +415,7 @@
     :notes       ["Deferring an umbrella defers every live descendant down :parent, never through :deps or :links."
                   "The move is refused, and nothing is written, while any descendant is in the active status. Every id is checked before the first write."
                   "A deferred ticket stays live. What it still does, and which views hide it: `knot help lifecycle`."
-                  "Refused with invalid_argument when the project has no deferred status; add \"deferred\" to :statuses in .knot.edn to turn deferral on. `knot info` reports it."]
+                  "Refused with invalid_argument when the project has no deferred status; to turn deferral on, list \"deferred\" in :statuses in .knot.edn, not terminal and after the intake status, and drop any :deferred-status nil. `knot info` reports it."]
     :examples    [{:cmd "knot defer kno-01abc --summary \"after the 1.0 release\""
                    :note "Park a ticket and record why."}
                   {:cmd "knot list --status deferred"
