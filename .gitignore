@@ -19,3 +19,6 @@ jolt/knot.build/
 # bb uberjar and release build outputs
 target/
 dist/
+
+# personal Claude Code instructions
+CLAUDE.local.md
