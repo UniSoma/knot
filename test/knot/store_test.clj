@@ -372,6 +372,28 @@
         (is (= 1 (count loaded)))
         (is (= "kno-01" (get-in (first loaded) [:frontmatter :id])))))))
 
+(deftest load-all-parallel-parse-test
+  (testing "load-all keeps filename order when it parses in parallel"
+    (with-tmp tmp
+      (let [ids (mapv #(format "kno-%04d" %) (range 300))]
+        (doseq [id (shuffle ids)]
+          (store/save! tmp ".tickets" id "" (mk-ticket id "open") save-opts))
+        (is (= ids (mapv #(get-in % [:frontmatter :id])
+                         (store/load-all tmp ".tickets")))))))
+
+  (testing "a corrupt ticket file throws what ticket/parse throws on its text"
+    (with-tmp tmp
+      (doseq [id (map #(format "kno-%04d" %) (range 300))]
+        (store/save! tmp ".tickets" id "" (mk-ticket id "open") save-opts))
+      (let [text     "---\nid: [unclosed\ntitle: : :\n---\nbody\n"
+            _        (spit (str (fs/path tmp ".tickets" "kno-0150.md")) text)
+            expected (try (ticket/parse text) nil (catch Throwable e e))
+            actual   (try (store/load-all tmp ".tickets") nil (catch Throwable e e))]
+        (is (some? expected))
+        (is (= (class expected) (class actual)))
+        (is (= (ex-message expected) (ex-message actual)))
+        (is (= (ex-data expected) (ex-data actual)))))))
+
 (deftest load-one-finds-archived-test
   (testing "load-one resolves an id whose file lives under archive/"
     (with-tmp tmp

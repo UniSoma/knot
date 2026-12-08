@@ -1,24 +1,25 @@
 ---
 id: kno-01m9be44ztfx
 title: Parse ticket files in parallel, keeping order and error messages
-status: open
+status: closed
 type: task
 priority: 2
 mode: afk
 created: '2026-12-08T18:19:46.554737140Z'
-updated: '2026-12-08T18:26:50.437116884Z'
+updated: '2026-12-08T18:41:26.125215139Z'
+closed: '2026-12-08T18:41:26.125215139Z'
 tags:
 - perf
 - settled
 acceptance:
 - title: '`store/load-all` and `knot check`''s scan parse ticket files in parallel and return them in the same filename order as before'
-  done: false
+  done: true
 - title: A corrupt ticket file fails every command with the same stderr message, `--json` error envelope and exit code as knot@32b8500; a test pins this for a file whose frontmatter does not parse
-  done: false
+  done: true
 - title: '`store/load-all` on proj-5000 takes under 200 ms in-process (from about 430 ms); `ls --json` on proj-5000 runs under 450 ms wall once the LEV/CPL/CHLD fix has landed'
-  done: false
+  done: true
 - title: Read commands on proj-5000 print output byte-identical to knot@32b8500; `bb test` and `clj-kondo --lint src test` pass
-  done: false
+  done: true
 ---
 
 ## Description
@@ -50,3 +51,13 @@ Class sweep:
 - `store/resolve-id` (calls `load-all`): in through `load-all`.
 - `store/load-one`, `store/save!` and the other single-file reads: out, one file per call.
 - `store/load-all-docs`, `store/load-all-docs-meta`, `check/try-load-doc`: dropped, below the ticket bar: documents are few per project (this repo has 0) and the investigation measured no cost for them.
+
+## Notes
+
+**2026-12-08T18:41:24.787087443Z**
+
+Measured at landing on proj-5000 (5000 tickets): store/load-all in-process 143-179 ms over 5 warm runs (about 430 ms before); ls --json 324 ms median of 3 wall runs through bb -cp src:resources -m knot.main (5318 ms on the installed knot 0.16.0, 563 ms after the LEV/CPL/CHLD fix alone). On a scratch project with one ticket whose YAML frontmatter does not parse, ls, ls --json, ready, show (full and partial id), show --json, start --json and check --json print the same output with the same exit codes as the installed knot. Read commands on proj-5000 are byte-identical to the installed knot.
+
+**2026-12-08T18:41:26.125215139Z**
+
+load-all and check's scan now parse ticket files in parallel chunks through store/map-in-parallel, in filename order, rethrowing a worker's exception unwrapped. load-all on proj-5000 went from about 430 ms to about 160 ms; ls --json from 563 ms to 324 ms.

@@ -316,12 +316,26 @@
   (when-let [path (find-existing-path project-root tickets-dir id)]
     (ticket/parse (slurp path))))
 
+(defn map-in-parallel
+  "Apply `f` to every item of `xs` in parallel chunks and return the
+   results as a vector in `xs`'s order. Every chunk but the last holds at
+   least 64 items, so a collection of 64 or fewer runs on one thread.
+   Whatever `f` throws reaches the caller unwrapped, not inside the
+   `ExecutionException` that `pmap` adds."
+  [f xs]
+  (let [xs   (vec xs)
+        size (max 64 (quot (count xs) (.availableProcessors (Runtime/getRuntime))))]
+    (try
+      (into [] cat (pmap #(mapv f %) (partition-all size xs)))
+      (catch java.util.concurrent.ExecutionException e
+        (throw (or (ex-cause e) e))))))
+
 (defn load-all
   "Load and parse every ticket file across both the live tickets directory
-   and its `archive/` subdirectory. Returns a sequence of
+   and its `archive/` subdirectory. Returns a vector of
    `{:frontmatter ... :body ...}` maps, sorted by filename for stable
-   order. Returns an empty seq when neither directory exists or both are
-   empty."
+   order, or an empty vector when neither directory exists or both are
+   empty. Parses eagerly, so a corrupt file throws here."
   [project-root tickets-dir]
   (let [live    (fs/path project-root tickets-dir)
         archive (fs/path project-root tickets-dir archive-subdir)
@@ -331,7 +345,7 @@
          ;; A document misfiled in the tickets directory is not a ticket.
          (remove #(doc/id-of (str (fs/file-name %))))
          (sort-by (comp str fs/file-name))
-         (map (comp ticket/parse slurp str)))))
+         (map-in-parallel (comp ticket/parse slurp str)))))
 
 (defn- id-suffix
   "Return the post-prefix ULID portion of a ticket id (everything after
@@ -768,7 +782,7 @@
                              (if (seq owned)
                                (str "; it owns: "
                                     (str/join ", " (sort (distinct (keep #(get-in % [:frontmatter :type])
-                                                                        owned)))))
+                                                                         owned)))))
                                "; it owns no documents"))
                         {:kind :not-found :input owner-id :type type}))
       (let [ids (mapv #(get-in % [:frontmatter :id]) hits)]

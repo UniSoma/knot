@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Large projects list and load faster.** `list`, `ready` and `blocked` compute `LEV` and `CPL` once per view instead of once per row, all four views do the same for `CHLD`, and knot parses ticket files in parallel, in `knot check` too. On a 5000-ticket project `ls --json` drops from about 5.3 s to 0.3 s. Output is unchanged, and a corrupt ticket file fails with the same message as before.
 - **The default `:statuses` is now `["open" "in_progress" "deferred" "closed"]`.** A project with no `:statuses` in its `.knot.edn` picks up deferral with it.
 
 ## [0.16.0] - 2026-12-01

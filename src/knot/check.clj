@@ -639,30 +639,30 @@
                :message (or (.getMessage e) (.toString e))}})))
 
 (defn scan
-  "Tolerant per-file loader. Walks `<project-root>/<tickets-dir>` and its
-   `archive/` subdirectory, parses every `*.md` file individually, and
-   collects successes and parse failures separately. Documents under
-   `docs/<owning-ticket-id>/` are collected into their own slot by a third
-   glob: they are markdown with frontmatter too, and without a separate arm
-   every one of them would be validated as a malformed ticket.
+  "Parse every ticket and document file, collecting each file's parse
+   failure instead of throwing. Walks `<project-root>/<tickets-dir>` and
+   its `archive/` subdirectory. Documents under `docs/<owning-ticket-id>/` are collected into
+   their own slot by a third glob: they are markdown with frontmatter
+   too, and without a separate arm every one of them would be validated
+   as a malformed ticket.
 
    A document filename found in the ticket directory or in `archive/` is
    routed to the document slot too, by filename and not by location.
    It is a misplaced document, and diagnosing it as a ticket would report
-   a missing status and an out-of-list type — two issues whose repair is
+   a missing status and an out-of-list type, two issues whose repair is
    to add ticket fields to a file that is not a ticket. Classified as a
    document it draws one issue naming the misplacement, which is the
    repair the operator actually needs.
 
    `:scanned` keeps counting by directory, not by classification: `:live`
    and `:archive` are what those two globs found, misplaced documents
-   included, and `:docs` is the `docs/` tree alone. A count of files
+   included, and `:docs` is the document corpus under `docs-root` alone. A count of files
    attempted is what an operator can check against `ls`. Returns
    `{:tickets [...] :documents [...] :parse-errors [...]
+     :stranded-docs {:count n :root s}
      :scanned {:live n :archive n :docs n}}`. `docs-root` is the resolved
    document corpus root, which `.knot.edn`'s `:docs-dir` may place outside
-   the tickets directory entirely.
-   `:scanned` counts files attempted (parse failures included)."
+   the tickets directory entirely."
   [project-root tickets-dir docs-root]
   (let [live      (fs/path project-root tickets-dir)
         archive   (fs/path project-root tickets-dir store/archive-subdir)
@@ -674,8 +674,8 @@
         misplaced    (vec (filter doc-file? (concat (or live-glob [])
                                                     (or archive-glob []))))
         load-each (fn [paths archived?]
-                    (mapv #(try-load-file % archived?)
-                          (remove doc-file? paths)))
+                    (store/map-in-parallel #(try-load-file % archived?)
+                                           (remove doc-file? paths)))
         results   (concat (load-each (or live-glob []) false)
                           (load-each (or archive-glob []) true))
         doc-results (mapv try-load-doc (concat (or docs-glob []) misplaced))
