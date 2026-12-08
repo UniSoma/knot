@@ -175,11 +175,79 @@
             (subs head 0 cut)
             head))))))
 
+(defn- fence-opener
+  "The fence `line` opens, as `[char run-length]`, or nil when it opens
+   none. CommonMark's rule: three or more backticks or tildes, indented
+   at most three spaces; a backtick fence's info string holds no backtick."
+  [line]
+  (when-let [[_ run info] (re-matches #" {0,3}(`{3,}|~{3,})(.*)" line)]
+    (when-not (and (= \` (first run)) (str/includes? info "`"))
+      [(first run) (count run)])))
+
+(defn- closes-fence?
+  "Whether `line` closes the fence `[ch n]` opened: a run of `ch` at least
+   `n` long, indented at most three spaces, with only whitespace after."
+  [[ch n] line]
+  (when-let [[_ run] (re-matches #" {0,3}(`{3,}|~{3,})[ \t]*" line)]
+    (and (= ch (first run)) (>= (count run) n))))
+
+(defn- scan-fences
+  "Walk `s` line by line under CommonMark's fenced-code-block rule.
+   Returns `{:unfenced [{:start :line} ...] :open-fence <line or nil>}`:
+   every line outside a fence with the offset it starts at, and the line
+   that opened a fence still open at the end of `s`. Fence delimiter
+   lines count as fenced. A line ends where a `(?m)` regex says one
+   does: at `\\r\\n`, `\\n`, `\\r`, U+0085, U+2028 or U+2029."
+  [s]
+  (let [m (re-matcher #"\r\n|[\n\r\u0085\u2028\u2029]" s)]
+    (loop [pos 0 fence nil opener nil out []]
+      (if (> pos (count s))
+        {:unfenced out :open-fence opener}
+        (let [found? (.find m pos)
+              line   (subs s pos (if found? (.start m) (count s)))
+              next   (if found? (.end m) (inc (count s)))]
+          (cond
+            (and fence (closes-fence? fence line)) (recur next nil nil out)
+            fence                                  (recur next fence opener out)
+            :else (if-let [f (fence-opener line)]
+                    (recur next f line out)
+                    (recur next nil nil (conj out {:start pos :line line})))))))))
+
+(defn open-fence
+  "The line that opened a fenced code block `fragment` leaves open at its
+   end, trailing whitespace trimmed, or nil when every fence closes."
+  [fragment]
+  (some-> (:open-fence (scan-fences (or fragment ""))) str/trimr))
+
 (def ^:private body-heading-pat
   ;; A `## ` heading line: group 1 is the heading text, trailing
   ;; whitespace excluded. `### ` does not match, so subheadings stay
   ;; inside their parent section.
-  #"(?m)^## +(.+?)[ \t]*$")
+  #"## +(.+?)[ \t]*")
+
+(defn- body-headings
+  "The `## ` heading lines of `body` outside fenced code blocks, in body
+   order, each `{:start :end :text}`: the line's offsets and its
+   `body-heading-pat` heading text."
+  [body]
+  (keep (fn [{:keys [start line]}]
+          (when-let [[_ text] (re-matches body-heading-pat line)]
+            {:start start :end (+ start (count line)) :text text}))
+        (:unfenced (scan-fences body))))
+
+(defn section-region
+  "Locate the first `## <heading>` line of `body` outside a fenced code
+   block, `heading` matched verbatim with only horizontal whitespace
+   after it. Returns `{:start :end}`, where `:end` is the start of the
+   next heading `body-sections` splits on, or `(count body)`; nil when no
+   line matches."
+  [body heading]
+  (let [pat (re-pattern (str "## " (java.util.regex.Pattern/quote heading) "[ \\t]*"))
+        h2s (filter #(re-matches body-heading-pat (:line %))
+                    (:unfenced (scan-fences body)))
+        [hit & more] (drop-while #(not (re-matches pat (:line %))) h2s)]
+    (when hit
+      {:start (:start hit) :end (or (:start (first more)) (count body))})))
 
 (defn body-sections
   "Split a ticket `body` into a map of section slug -> the raw markdown
@@ -187,21 +255,20 @@
    `derive-slug`, so `## User Stories` keys `\"user-stories\"`. Any text
    before the first heading lands under `\"\"`; a blank preamble is
    omitted. Values are the raw substring between the heading line and
-   the next `## ` heading — nothing is trimmed or normalized. Repeated
-   headings (and headings that slugify to `\"\"`) concatenate rather than
-   clobber. Empty/nil bodies give `{}`."
+   the next `## ` heading; nothing is trimmed or normalized. A `## ` line
+   inside a fenced code block is not a heading. Repeated headings (and
+   headings that slugify to `\"\"`) concatenate rather than clobber.
+   Empty/nil bodies give `{}`."
   [body]
-  (let [body*   (or body "")
-        matcher (re-matcher body-heading-pat body*)
-        add     (fn [m k s] (update m k #(if % (str % s) s)))
-        sections (loop [acc (array-map)
-                        k   ""
-                        pos 0]
-                   (if (.find matcher)
-                     (recur (add acc k (subs body* pos (.start matcher)))
-                            (derive-slug (.group matcher 1))
-                            (.end matcher))
-                     (add acc k (subs body* pos))))]
+  (let [body*    (or body "")
+        add      (fn [m k s] (update m k #(if % (str % s) s)))
+        [acc k pos] (reduce (fn [[acc k pos] {:keys [start end text]}]
+                              [(add acc k (subs body* pos start))
+                               (derive-slug text)
+                               end])
+                            [(array-map) "" 0]
+                            (body-headings body*))
+        sections (add acc k (subs body* pos))]
     (cond-> sections
       (str/blank? (get sections "")) (dissoc ""))))
 
@@ -280,23 +347,26 @@
    only on case, punctuation and that suffix."
   [body]
   (let [present (into #{}
-                      (map #(str/replace (second %) children-progress-suffix-pat ""))
-                      (re-seq body-heading-pat (or body "")))]
+                      (map #(str/replace (:text %) children-progress-suffix-pat ""))
+                      (body-headings (or body "")))]
     (filterv present reserved-section-names)))
 
 (def ^:private section-breaking-heading-pat
-  ;; An H1 or H2 line. `## ` is exactly what `body-sections` splits on;
-  ;; H1 joins it so the rule stays one sentence — the title is the
-  ;; ticket's H1, knot's sections are its H2s.
-  #"(?m)^#{1,2} .*$")
+  ;; An H1 or H2 line, matched against lines outside a fence. `## ` opens
+  ;; the sections `body-sections` splits on; H1 joins it so the rule stays
+  ;; one sentence: the title is the ticket's H1, knot's sections are its H2s.
+  #"#{1,2} .*")
 
 (defn section-breaking-heading
   "The first line of `fragment` that would end the section it is written
-   into — an H1 or H2 heading, trailing whitespace trimmed — or nil when
-   every heading is `### ` or deeper. The sectional write paths refuse
-   through this before touching a file."
+   into, an H1 or H2 heading outside a fenced code block with trailing
+   whitespace trimmed, or nil when every heading outside a fence is
+   `### ` or deeper. The sectional write paths refuse through this
+   before touching a file."
   [fragment]
-  (some->> fragment (re-find section-breaking-heading-pat) str/trimr))
+  (some->> (:unfenced (scan-fences (or fragment "")))
+           (some #(re-matches section-breaking-heading-pat (:line %)))
+           str/trimr))
 
 (defn duplicate-sections
   "The `## ` headings `body` carries more than once, in first-appearance
@@ -307,7 +377,7 @@
    what makes the duplication invisible downstream. A heading repeated at
    `### ` or deeper is not one: it never started a section."
   [body]
-  (let [headings (mapv second (re-seq body-heading-pat (or body "")))
+  (let [headings (mapv :text (body-headings (or body "")))
         freqs    (frequencies (map derive-slug headings))]
     (second
      (reduce (fn [[seen out :as acc] heading]
@@ -326,21 +396,12 @@
   (str "**" iso "**\n\n" content))
 
 (defn- notes-region
-  "Locate the `## Notes` section in `body`. Returns
-   `{:start <heading-start> :end <section-end>}` or nil when no heading
-   matches. `:end` is the start of the next `## ` heading after Notes,
-   or `(count body)` when Notes is the last section. The heading regex
-   is line-anchored and requires only horizontal whitespace after
-   `Notes` so it never false-matches `## NotesAndStuff` or `### Notes`."
+  "Locate the `## Notes` section in `body` through `section-region`.
+   Returns `{:start <heading-start> :end <section-end>}` or nil when no
+   heading matches. Only horizontal whitespace may follow `Notes`, so it
+   never matches `## NotesAndStuff` or `### Notes`."
   [body]
-  (let [m (re-matcher #"(?m)^## Notes[ \t]*$" body)]
-    (when (.find m)
-      (let [after  (.end m)
-            next-m (re-matcher #"(?m)^## " (subs body after))
-            end    (if (.find next-m)
-                     (+ after (.start next-m))
-                     (count body))]
-        {:start (.start m) :end end}))))
+  (section-region body "Notes"))
 
 (defn append-note
   "Append a timestamped note (`**<iso>**\\n\\n<content>`) under the body's

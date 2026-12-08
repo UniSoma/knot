@@ -56,11 +56,13 @@
       ""
       (str/join "\n" sections))))
 
-(defn- validate-no-section-headings!
-  "Refuse `content` when it carries a heading that would end the section it
-   is written into. `label` names the offending input in the message
-   (`--description`, `--design`, `note content`). Throws `ex-info` carrying
-   `:offending-heading`, so every sectional write path can refuse before
+(defn- validate-section-fragment!
+  "Refuse `content` when it carries a heading outside a fenced code block
+   that would end the section it is written into, or ends with a fence
+   still open, which would swallow the sections after it. `label` names
+   the offending input in the message (`--description`, `--design`,
+   `note content`). Throws `ex-info` carrying `:offending-heading` or
+   `:open-fence`, so every sectional write path can refuse before
    touching a file."
   [label content]
   (when-let [heading (ticket/section-breaking-heading content)]
@@ -68,7 +70,12 @@
                          "\": a section ends at the next ## line, so headings "
                          "inside a section must be ### or deeper. Use "
                          "update --body to write whole sections.")
-                    {:offending-heading heading}))))
+                    {:offending-heading heading})))
+  (when-let [fence (ticket/open-fence content)]
+    (throw (ex-info (str label " opens a code fence at \"" fence
+                         "\" that it does not close: a section must close "
+                         "its own fences. Add the closing fence.")
+                    {:open-fence fence}))))
 
 (defn- validate-no-reserved-sections!
   "Refuse a `--body` carrying a section `show` synthesizes rather than
@@ -178,8 +185,8 @@
    With `:json? true`, returns a v0.3 success-envelope JSON string
    wrapping the new ticket under `:data` instead of the saved path."
   [ctx opts]
-  (validate-no-section-headings! "--description" (:description opts))
-  (validate-no-section-headings! "--design" (:design opts))
+  (validate-section-fragment! "--description" (:description opts))
+  (validate-section-fragment! "--design" (:design opts))
   (let [{:keys [project-root prefix tickets-dir statuses active-status
                 terminal-statuses deferred-status default-type
                 default-priority default-mode now assignee]}
@@ -1183,7 +1190,9 @@
    reads stdin (when `:stdin-tty?` is false) via `(:stdin-reader-fn)`;
    otherwise opens the editor via `(:editor-fn ctx-line)`. Empty/blank
    content is a no-op: no file change, returns nil. Missing id returns
-   nil; ambiguous id throws. On success returns the saved path.
+   nil; ambiguous id throws. Text carrying a `#` or `##` heading outside a
+   fenced code block, or leaving a fence open, throws before any write.
+   On success returns the saved path.
 
    With `:json? true`, returns a v0.3 success-envelope JSON string
    wrapping the post-mutation ticket (including the appended note)
@@ -1197,7 +1206,7 @@
       (let [full-id  (get-in loaded [:frontmatter :id])
             ctx-line (str "Adding a note to " full-id ".")
             content  (resolve-note-content opts ctx-line)]
-        (validate-no-section-headings! "note content" content)
+        (validate-section-fragment! "note content" (some-> content str/trim))
         (when-not (str/blank? content)
           (let [trimmed (str/trim content)
                 body*   (ticket/append-note (:body loaded) now trimmed)
@@ -1228,24 +1237,6 @@
           (store/save! project-root tickets-dir full-id nil reloaded
                        {:now now :terminal-statuses terminal-statuses}))))))
 
-(defn- section-region
-  "Locate `## <heading>` in `body`. Returns `{:start :end}` where `:end`
-   is the start of the next `## ` heading or `(count body)`. Returns nil
-   when the heading is missing. Heading-text is regex-quoted so headings
-   with regex metacharacters are matched verbatim."
-  [body heading]
-  (let [pat (re-pattern (str "(?m)^## "
-                             (java.util.regex.Pattern/quote heading)
-                             "[ \\t]*$"))
-        m   (re-matcher pat body)]
-    (when (.find m)
-      (let [after  (.end m)
-            next-m (re-matcher #"(?m)^## " (subs body after))
-            end    (if (.find next-m)
-                     (+ after (.start next-m))
-                     (count body))]
-        {:start (.start m) :end end}))))
-
 (defn- replace-section
   "Return `body` with the `## <heading>` section replaced by `content`.
    When the section is missing and `content` is non-blank, append it as
@@ -1257,7 +1248,7 @@
    round-trips through `ticket/render` stay idempotent."
   [body heading content]
   (let [body* (or body "")
-        region (section-region body* heading)]
+        region (ticket/section-region body* heading)]
     (cond
       (and (str/blank? content) (nil? region))
       body*
@@ -1543,8 +1534,8 @@
                          "--description / --design")
                     {:offending (filter #(contains? opts %)
                                         [:description :design])})))
-  (validate-no-section-headings! "--description" (:description opts))
-  (validate-no-section-headings! "--design" (:design opts))
+  (validate-section-fragment! "--description" (:description opts))
+  (validate-section-fragment! "--design" (:design opts))
   (validate-no-reserved-sections! (:body opts))
   (validate-list-delta-opts! opts :tags :add-tag :remove-tag)
   (validate-list-delta-opts! opts :external-ref

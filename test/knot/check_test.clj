@@ -938,6 +938,14 @@
         (is (str/includes? msg (str "document at " path " names ticket")))
         (is (every? #(= [] (:ids %)) issues))))))
 
+(deftest fenced-section-heading-check-test
+  (testing "a reserved or repeated heading inside a fenced code block emits no warning"
+    (let [body    "## Description\n\n```\n## Children\n\n## Description\n```\n"
+          tickets [(assoc (ticket "a" "open" [] :title "T") :body body)]
+          result  (run-with tickets)]
+      (is (empty? (issues-of result :reserved_section)))
+      (is (empty? (issues-of result :duplicate_section))))))
+
 (deftest duplicate-doc-id-test
   (testing "two files claiming one document id are reported once, naming both paths"
     (let [a      (doc-rec "kno-01t" "kno-01t-daaa")

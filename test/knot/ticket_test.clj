@@ -428,3 +428,60 @@
   (testing "nil and empty bodies carry nothing"
     (is (= [] (ticket/duplicate-sections nil)))
     (is (= [] (ticket/duplicate-sections "")))))
+
+(deftest fenced-code-block-test
+  (testing "an H1 or H2 line inside a fenced code block does not break the section"
+    (is (nil? (ticket/section-breaking-heading "```sh\n# a shell comment\necho hi\n```\n")))
+    (is (nil? (ticket/section-breaking-heading "~~~\n## Project\n~~~\n")))
+    (is (nil? (ticket/section-breaking-heading "   ```\n## Project\n   ```\n"))
+        "a fence may be indented up to three spaces"))
+  (testing "a fence closes only on a run of its own character, at least as long"
+    (is (nil? (ticket/section-breaking-heading "````\n```\n## X\n````\n")))
+    (is (nil? (ticket/section-breaking-heading "```\n~~~\n## X\n```\n")))
+    (is (nil? (ticket/section-breaking-heading "```\n``` not a close\n## X\n```\n"))))
+  (testing "a heading after the fence closes is found"
+    (is (= "## B" (ticket/section-breaking-heading "```\n## A\n```\n## B\n"))))
+  (testing "lines that are not fences open nothing"
+    (is (= "## X" (ticket/section-breaking-heading "    ```\n## X\n"))
+        "four spaces of indent is an indented code line, not a fence")
+    (is (= "## X" (ticket/section-breaking-heading "``` a`b\n## X\n"))
+        "a backtick fence's info string holds no backtick")
+    (is (= "## X" (ticket/section-breaking-heading "``\n## X\n``\n"))
+        "two backticks are not a fence"))
+  (testing "body-sections keeps a fenced ## line inside its section"
+    (is (= {"description" "\n\n```\n## Project\nfoo\n```\n\ntail\n\n"
+            "notes"       "\n\nn\n"}
+           (ticket/body-sections
+            "## Description\n\n```\n## Project\nfoo\n```\n\ntail\n\n## Notes\n\nn\n"))))
+  (testing "reserved-sections and duplicate-sections skip fenced lines"
+    (is (= [] (ticket/reserved-sections "## Description\n\n```\n## Children\n```\n")))
+    (is (= [] (ticket/duplicate-sections
+               "## Description\n\n~~~\n## Description\n~~~\n"))))
+  (testing "append-note finds the real Notes section and lands after a fence inside it"
+    (is (= (str "## Description\n\n```\n## Notes\n```\n\n"
+                "## Notes\n\n**t1**\n\n```\n## X\n```\n\n**t2**\n\nnew\n")
+           (ticket/append-note
+            "## Description\n\n```\n## Notes\n```\n\n## Notes\n\n**t1**\n\n```\n## X\n```\n"
+            "t2" "new")))))
+
+(deftest fenced-scanner-edges-test
+  (testing "a lone \\r, U+0085 or U+2028 ends a line, as the multiline regexes read it"
+    (is (= "## Notes" (ticket/section-breaking-heading "x\r## Notes\ry")))
+    (is (= "## Notes" (ticket/section-breaking-heading "## Notes\u0085x")))
+    (is (= "## Notes" (ticket/section-breaking-heading "x\u2028## Notes")))
+    (is (= "## B" (ticket/section-breaking-heading "```\r\n## A\r\n```\r\n## B\r\n"))))
+  (testing "section-region ends a section only at a line body-sections calls a heading"
+    (let [body "## Description\n\nold\n\n## \n\ntail\n\n## Design\n\nd\n"]
+      (is (= {:start 0 :end (str/index-of body "## Design")}
+             (ticket/section-region body "Description"))))))
+
+(deftest open-fence-test
+  (testing "the line that opened a fence left open at the end, trailing space trimmed"
+    (is (= "```sh" (ticket/open-fence "```sh  \necho hi\n")))
+    (is (= "````" (ticket/open-fence "````\n```\n")))
+    (is (= "~~~" (ticket/open-fence "```\nx\n```\n~~~\n"))))
+  (testing "nil when every fence closes, or there is none"
+    (is (nil? (ticket/open-fence "```\n## X\n```\n")))
+    (is (nil? (ticket/open-fence "plain text")))
+    (is (nil? (ticket/open-fence "")))
+    (is (nil? (ticket/open-fence nil)))))

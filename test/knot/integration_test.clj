@@ -3729,6 +3729,40 @@
         (let [{shown :out} (run-knot tmp "show" id)]
           (is (not (str/includes? shown "## Findings"))))))))
 
+(deftest fenced-section-heading-end-to-end-test
+  (testing "fenced # lines go in through create and add-note and show back verbatim"
+    (with-tmp tmp
+      (fs/create-dirs (fs/path tmp ".tickets"))
+      (let [fenced "```sh\n# a shell comment\necho hi\n```"
+            {:keys [exit out err]} (run-knot tmp "create" "fence" "-d" fenced)
+            id (id-of out "fence")]
+        (is (zero? exit) (str "create err=" err))
+        (let [{:keys [exit err]} (run-knot tmp "add-note" id "```\n# c\n```")]
+          (is (zero? exit) (str "add-note err=" err)))
+        (let [{shown :out} (run-knot tmp "show" id)]
+          (is (str/includes? shown fenced))
+          (is (str/includes? shown "```\n# c\n```"))))))
+
+  (testing "an open fence exits 1 with its own message; --json gets the error envelope"
+    (with-tmp tmp
+      (fs/create-dirs (fs/path tmp ".tickets"))
+      (let [{:keys [exit err]} (run-knot tmp "create" "T" "-d" "```\nopen\n")]
+        (is (= 1 exit) (str "expected exit 1; err=" err))
+        (is (str/includes? err "opens a code fence"))
+        (is (empty? (fs/glob tmp ".tickets/*.md")) "no ticket file written"))
+      (let [{:keys [exit out]} (run-knot tmp "create" "T" "--design" "~~~\nopen\n" "--json")
+            parsed (json/parse-string (str/trim out) true)]
+        (is (= 1 exit))
+        (is (= "invalid_argument" (get-in parsed [:error :code])))
+        (is (re-find #"opens a code fence at \"~~~\"" (get-in parsed [:error :message]))))
+      (let [{:keys [out]} (run-knot tmp "create" "T")
+            id (id-of out "t")
+            {:keys [exit out]} (run-knot tmp "add-note" id "```\nopen" "--json")
+            parsed (json/parse-string (str/trim out) true)]
+        (is (= 1 exit))
+        (is (= "invalid_argument" (get-in parsed [:error :code])))
+        (is (re-find #"note content opens a code fence" (get-in parsed [:error :message])))))))
+
 (deftest reserved-section-guard-end-to-end-test
   (testing "update --body with a reserved heading exits 1, naming the field and its writer"
     (with-tmp tmp

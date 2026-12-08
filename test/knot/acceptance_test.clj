@@ -71,6 +71,11 @@
       (is (= [{:title "in scope" :done false}]
              (acceptance/parse-body-section body)))))
 
+  (testing "a fenced ## line inside the section does not end it"
+    (let [body "## Acceptance Criteria\n\n```\n## X\n```\n- [ ] after the fence\n"]
+      (is (= [{:title "after the fence" :done false}]
+             (acceptance/parse-body-section body)))))
+
   (testing "AC section with no checkbox items returns nil (nothing to migrate)"
     (let [body "## Acceptance Criteria\n\n(none yet)\n"]
       (is (nil? (acceptance/parse-body-section body))))))

@@ -93,24 +93,14 @@
   [acceptance arg]
   (first (resolve-indices acceptance arg)))
 
-(def ^:private section-heading "## Acceptance Criteria")
+(def ^:private section-heading "Acceptance Criteria")
 
 (defn- section-region
-  "Locate `## Acceptance Criteria` in `body`. Returns `{:start :end}`
-   where `:end` is the start of the next `## ` heading or
-   `(count body)`. Returns nil when the heading is missing."
+  "Locate `## Acceptance Criteria` in `body` through
+   `ticket/section-region`, so a fenced `## ` line neither matches nor
+   ends it. Returns `{:start :end}` or nil when the heading is missing."
   [body]
-  (let [body* (or body "")
-        pat   (re-pattern (str "(?m)^" (java.util.regex.Pattern/quote section-heading)
-                               "[ \\t]*$"))
-        m     (re-matcher pat body*)]
-    (when (.find m)
-      (let [after  (.end m)
-            next-m (re-matcher #"(?m)^## " (subs body* after))
-            end    (if (.find next-m)
-                     (+ after (.start next-m))
-                     (count body*))]
-        {:start (.start m) :end end}))))
+  (ticket/section-region (or body "") section-heading))
 
 (def ^:private bullet-line-pat
   ;; `- [<x|space>] title` (checkbox form) OR `- title` (plain bullet).

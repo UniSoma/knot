@@ -4311,6 +4311,76 @@ Restart the daemon.
         (is (= before (slurp created))
             "refused before any write")))))
 
+(deftest fenced-section-heading-test
+  (testing "a # or ## line inside a fence is accepted by create, update and add-note, verbatim"
+    (with-tmp tmp
+      (let [fenced  "```sh\n# a shell comment\n## Project\necho hi\n```"
+            created (cli/create-cmd (ctx tmp) {:title "T" :description fenced :design fenced})
+            id      (id-of-created created "t")
+            _       (cli/update-cmd (ctx tmp) {:id id :design (str "Now.\n\n" fenced)})
+            _       (cli/add-note-cmd (ctx tmp) {:id id :text fenced})
+            body    (:body (store/load-one tmp ".tickets" id))]
+        (is (str/includes? body (str "## Description\n\n" fenced "\n")))
+        (is (str/includes? body (str "## Design\n\nNow.\n\n" fenced "\n")))
+        (is (str/ends-with? body (str fenced "\n"))))))
+
+  (testing "an unfenced ## line after a closed fence is refused"
+    (with-tmp tmp
+      (is (thrown-with-msg?
+           clojure.lang.ExceptionInfo
+           #"--description contains the heading \"## B\": a section ends at the next ## line"
+           (cli/create-cmd (ctx tmp) {:title "T" :description "```\n## A\n```\n## B\n"})))))
+
+  (testing "content ending with a fence still open is refused by every sectional write surface, before any write"
+    (with-tmp tmp
+      (let [open    "Intro.\n\n```sh\necho hi\n"
+            msg     #"opens a code fence at \"```sh\" that it does not close"
+            created (cli/create-cmd (ctx tmp) {:title "T" :description "Old."})
+            id      (id-of-created created "t")
+            before  (slurp created)]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              (re-pattern (str "--description " msg))
+                              (cli/create-cmd (ctx tmp) {:title "U" :description open})))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              (re-pattern (str "--design " msg))
+                              (cli/create-cmd (ctx tmp) {:title "U" :design open})))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              (re-pattern (str "--description " msg))
+                              (cli/update-cmd (ctx tmp) {:id id :description open})))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              (re-pattern (str "--design " msg))
+                              (cli/update-cmd (ctx tmp) {:id id :design open})))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              (re-pattern (str "note content " msg))
+                              (cli/add-note-cmd (ctx tmp) {:id id :text open})))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              (re-pattern (str "note content " msg))
+                              (cli/add-note-cmd (ctx tmp) {:id id :text "    ```sh\nfoo"}))
+            "the check reads the trimmed text add-note writes")
+        (is (= 1 (count (fs/glob tmp ".tickets/*.md"))) "no other ticket was created")
+        (is (= before (slurp created)) "refused before any write"))))
+
+  (testing "update --description and --design replace a section holding a fenced ## line whole"
+    (with-tmp tmp
+      (let [created (cli/create-cmd (ctx tmp) {:title "T"})
+            id      (id-of-created created "t")
+            _       (cli/update-cmd (ctx tmp)
+                                    {:id id
+                                     :body (str "## Description\n\n```\n## Project\nfoo\n```\n\ntail line\n\n"
+                                                "## Design\n\n~~~\n## Step\n~~~\n")})
+            _       (cli/update-cmd (ctx tmp) {:id id :description "new desc"})
+            _       (cli/update-cmd (ctx tmp) {:id id :design "new design"})]
+        (is (= "## Description\n\nnew desc\n\n## Design\n\nnew design\n"
+               (:body (store/load-one tmp ".tickets" id)))))))
+
+  (testing "update --body accepts a reserved heading inside a fence"
+    (with-tmp tmp
+      (let [created (cli/create-cmd (ctx tmp) {:title "T"})
+            id      (id-of-created created "t")
+            body    "## Description\n\n```\n## Children\n```\n"
+            _       (cli/update-cmd (ctx tmp) {:id id :body body})]
+        (is (= body (:body (store/load-one tmp ".tickets" id))))))))
+
 (deftest reserved-section-guard-test
   (testing "update --body refuses each reserved heading, naming the field that owns it"
     (with-tmp tmp

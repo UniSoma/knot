@@ -992,7 +992,8 @@
    else stdin if not a TTY; else editor. With `--json`, emits a v0.3
    envelope for the post-mutation ticket on success or an error
    envelope (`not_found`, `ambiguous_id`) on resolver failure,
-   `invalid_argument` when the note text carries a `#`/`##` heading."
+   `invalid_argument` when the note text carries a `#`/`##` heading
+   outside a fenced code block or leaves a fence open."
   [argv]
   (let [{:keys [args opts]} (bcli/parse-args argv (spec :add-note))
         json? (boolean (:json opts))
@@ -1045,11 +1046,11 @@
               (and json? (= :ambiguous (:kind data)))
               (emit-ambiguous-envelope! e data)
 
-              (and json? (:offending-heading data))
+              (and json? (or (:offending-heading data) (:open-fence data)))
               (emit-error-envelope! {:code    "invalid_argument"
                                      :message (.getMessage e)})
 
-              (:offending-heading data)
+              (or (:offending-heading data) (:open-fence data))
               (die (str "knot add-note: " (.getMessage e)))
 
               :else (throw e))))))))

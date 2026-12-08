@@ -785,13 +785,17 @@
                  " help should say headings inside a section are ### or deeper"))
         (is (re-find #"--body" d)
             (str cmd " --" (name flag)
-                 " help should point at --body for whole sections")))))
+                 " help should point at --body for whole sections"))
+        (is (re-find #"fence" d)
+            (str cmd " --" (name flag)
+                 " help should say fenced ## lines do not end the section")))))
 
   (testing "add-note carries the same rule for its text input"
     (let [notes (get-in help/registry [:add-note :notes])]
       (is (seq notes) ":add-note should carry a :notes entry for the boundary rule")
       (is (some #(re-find #"###" %) notes))
-      (is (some #(re-find #"--body" %) notes)))))
+      (is (some #(re-find #"--body" %) notes))
+      (is (some #(re-find #"fence" %) notes)))))
 
 (deftest reserved-sections-are-documented-test
   (testing "the --body desc carries the if-a-field-holds-it rule"
