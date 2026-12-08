@@ -6,7 +6,7 @@ type: bug
 priority: 2
 mode: hitl
 created: '2026-12-08T19:32:50.928327166Z'
-updated: '2026-12-08T19:32:56.165167708Z'
+updated: '2026-12-08T20:30:16.249710125Z'
 tags:
 - cli
 - triage
@@ -19,6 +19,9 @@ acceptance:
   done: false
 - title: Tests cover the repro on this ticket; any help text change ships in the same commit; `bb test` and `clj-kondo --lint src test` pass
   done: false
+links:
+- kno-01m9bnjrjm92
+- kno-01m9bnjrzz99
 ---
 
 ## Description
@@ -63,8 +66,11 @@ foo
 tail line
 ~~~
 
-### Open questions
+### Decisions
 
-- Fence rule: CommonMark fences (```` ``` ```` and `~~~`, three or more, closing fence of the same char and at least the same length), or backticks only?
-- Should the H1 refusal stay, since `# ` does not end a section?
-- One shared fence-aware line scanner for the guard and `section-region`, or two call sites with the same rule? Other readers of `## ` sections (show, the acceptance render) may need the same treatment.
+Settled by the user on 2026-12-08 ("1. (a) 2. (a) 3. (a) 4. (a)", answering the four questions of the previous refine):
+
+- Fence rule is CommonMark's: a line opening with three or more ```` ``` ```` or `~~~` starts a fence, and only a line of the same character at the same or greater length closes it.
+- An unfenced `# ` line stays refused with the current message. Allowing it is kno-01m9bnjrjm92.
+- One fence-aware line scanner in `knot.ticket` serves the write guard (`section-breaking-heading`) and every section reader: `body-sections`, `notes-region` and `duplicate-sections` in ticket.clj, `section-region` in cli.clj and in acceptance.clj.
+- The section reader in `emacs/knot.el` stays out of this slice; it is kno-01m9bnjrzz99.
