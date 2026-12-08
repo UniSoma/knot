@@ -39,10 +39,14 @@ _Avoid_: "parent of", "depends on the umbrella" (umbrella ≠ blocker).
 A loose "see also" relationship between tickets — no readiness, composition, or hierarchy semantics. Used for "related context" only.
 
 **Ready**:
-A live (non-terminal) ticket whose every `:deps` entry is in a terminal status. Computed; not a stored field. Parent/children do not affect readiness.
+A live (non-terminal) ticket whose every `:deps` entry is in a terminal status. Computed; not a stored field. Parent/children do not affect readiness, and neither does deferral: a **Deferred** ticket whose deps are all terminal is ready. It is only hidden from the default views, so `ready ⇔ level 0` stays exact.
 
 **Blocked**:
-A live ticket with at least one non-terminal `:deps` entry.
+A live ticket with at least one non-terminal `:deps` entry. A **Deferred** dep is non-terminal, so it blocks like any other.
+
+**Deferred**:
+A live ticket parked on purpose: sound, but not to be worked now. It sits in the project's deferred status, a lifecycle position like any other status, so a ticket can't be deferred and in progress at once. Deferred is not terminal: the ticket stays in the live directory, still blocks its dependents through `:deps`, still holds its umbrella open, and still counts in the live graph metrics. What deferral changes is what the views show by default: they leave deferred tickets out unless the deferred status is asked for by name. Deferring an umbrella defers its whole live subtree, and undeferring it brings the subtree back. Each ticket carries its own deferred status, and no ticket inherits it from its parent at read time. Undeferring returns a ticket to the intake status. A ticket can also be started or closed straight from deferred.
+_Avoid_: "stash" / "stashed" (suggests git's stack and pop), "icebox", "someday", "parked" as the status name (fine in prose), "archived" (deferred tickets are live; the archive holds only terminal ones), "snoozed" (there is no wake-up date; a ticket leaves deferral only by an explicit transition).
 
 **Referrer**:
 A live or archived ticket that names another ticket's id in any of its relationship fields (`:parent`, `:deps`, `:links`). The inverse of those three fields, viewed from the referenced ticket's side. Surfaced by `knot delete <id>` as the `has_incoming_refs` envelope: a target's referrers either block the bare delete or get rewritten by `--cascade`.
