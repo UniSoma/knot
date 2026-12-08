@@ -6,7 +6,7 @@ Run the suite with the Babashka task runner:
 bb test
 ```
 
-The task globs `test/**/*_test.clj` and runs every namespace it finds. There is no scoped subset — the suite is fast enough that every change runs the full set.
+The task globs `test/**/*_test.clj` and runs every namespace it finds. To run only some, name them: `bb test knot.store-test`. Before a commit, run `bb gate` (lint, then the full suite); see [landing.md](landing.md).
 
 The Emacs client has its own ERT suite in `emacs/knot-test.el`; run `bb test:elisp` when you touch `emacs/knot.el`.
 
@@ -25,6 +25,20 @@ Two blind spots in that scan are worth knowing. It reads only `*_test.clj` files
 `bb test` and `clj-kondo` gate commits that touch executable code: `src/`, `test/`, `bb.edn`, or CI workflows.
 
 Documentation-only commits ship without either. Prose carries no coverage and no lint surface, so both tools report on a diff they cannot see: markdown files anywhere in the tree, tickets under `.tickets/`, ADRs under `docs/adr/`, `CONTEXT.md`, `AGENTS.md` / `CLAUDE.md`, and the bundled skills under `.claude/skills/`. A commit that mixes prose with code follows the code half — one touched `.clj` file puts the full suite back in play.
+
+## Which knot runs
+
+`knot` on PATH runs this checkout. It is a bbin wrapper whose deps point at this directory through `:local/root` (see `$(which knot)`). Your uncommitted edits are what it runs, so comparing it with your working tree compares the tree with itself.
+
+To compare against an earlier commit, check that commit out in a worktree and run its code from the repo root:
+
+```bash
+git worktree add --detach /tmp/knot-base <fixed point>
+bb -cp /tmp/knot-base/src:/tmp/knot-base/resources -m knot.main <command>
+git worktree remove /tmp/knot-base
+```
+
+The `-cp` code wins over this checkout's `src`. Keep `resources` on it: `help` topics and the skill load from there.
 
 ## Cross-platform considerations
 

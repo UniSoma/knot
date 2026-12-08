@@ -17,6 +17,7 @@ A Babashka file-based ticket tracker, storing tickets as markdown with YAML fron
 |--------------------------|----------------------------------------------------------------------------------|
 | Git & commit conventions | [docs/agents/git-and-commits.md](docs/agents/git-and-commits.md)                 |
 | Running tests            | [docs/agents/testing.md](docs/agents/testing.md)                                 |
+| Landing                  | [docs/agents/landing.md](docs/agents/landing.md)                                 |
 | Linting & formatting     | [docs/agents/linting-and-formatting.md](docs/agents/linting-and-formatting.md)   |
 | Clojure REPL evaluation  | [docs/agents/clojure-repl-evaluation.md](docs/agents/clojure-repl-evaluation.md) |
 | Issue tracking (knot)    | [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md)                     |
