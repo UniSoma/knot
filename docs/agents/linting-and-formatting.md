@@ -1,6 +1,8 @@
 # Linting & Formatting
 
-## Before commit
+## Lint
+
+`bb gate` runs this before the tests; run it alone for a fast check:
 
 ```bash
 clj-kondo --lint src test

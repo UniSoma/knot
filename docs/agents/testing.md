@@ -22,9 +22,9 @@ Two blind spots in that scan are worth knowing. It reads only `*_test.clj` files
 
 ## When the suite applies
 
-`bb test` and `clj-kondo` gate commits that touch executable code: `src/`, `test/`, `bb.edn`, or CI workflows.
+`bb gate` gates commits that touch code: `src/`, `test/`, `script/`, `resources/`, `.clj-kondo/`, `.claude/skills/knot/` (`knot.skill-copy-test` compares it with `resources/knot/skill/`), `bb.edn`, or `deps.edn`. `.githooks/pre-commit` checks the staged paths against this list; see [git-and-commits.md](git-and-commits.md#pre-commit-gate).
 
-Documentation-only commits ship without either. Prose carries no coverage and no lint surface, so both tools report on a diff they cannot see: markdown files anywhere in the tree, tickets under `.tickets/`, ADRs under `docs/adr/`, `CONTEXT.md`, `AGENTS.md` / `CLAUDE.md`, and the bundled skills under `.claude/skills/`. A commit that mixes prose with code follows the code half — one touched `.clj` file puts the full suite back in play.
+Documentation-only commits ship without it. Prose carries no coverage and no lint surface, so both tools report on a diff they cannot see: markdown files outside those paths, tickets under `.tickets/`, ADRs under `docs/adr/`, `CONTEXT.md`, `AGENTS.md` / `CLAUDE.md`, and the vendored skills under `.claude/skills/` other than `knot/`. A commit that mixes prose with code follows the code half — one touched `.clj` file puts the full suite back in play.
 
 ## Which knot runs
 

@@ -1,0 +1,31 @@
+#!/bin/sh
+# Reject AI attribution in the commit message (docs/agents/git-and-commits.md).
+# Enable once per clone: git config core.hooksPath .githooks
+
+msg_file=$1
+
+# Drop the verbose-commit diff and comment lines; git strips them too.
+body=$(sed -e '/^# -* >8 -*$/,$d' -e '/^#/d' "$msg_file")
+
+ai='(claude|anthropic|copilot|chatgpt|openai|gpt|gemini|codex|cursor|aider|devin|llm|\bai\b)'
+
+fail() {
+  echo "commit-msg: rejected, $1:" >&2
+  echo "$2" | sed 's/^/  /' >&2
+  echo "No AI attribution in commit messages; see docs/agents/git-and-commits.md." >&2
+  exit 1
+}
+
+hit=$(printf '%s\n' "$body" | grep -inE "^co-authored-by:.*$ai")
+[ -n "$hit" ] && fail "Co-Authored-By names an AI" "$hit"
+
+hit=$(printf '%s\n' "$body" | grep -inE "generated (with|by) .*$ai")
+[ -n "$hit" ] && fail "a Generated with/by line names an AI" "$hit"
+
+hit=$(printf '%s\n' "$body" | grep -in 'noreply@anthropic\.com')
+[ -n "$hit" ] && fail "an Anthropic noreply address" "$hit"
+
+hit=$(printf '%s\n' "$body" | grep -nF '🤖')
+[ -n "$hit" ] && fail "a robot emoji" "$hit"
+
+exit 0

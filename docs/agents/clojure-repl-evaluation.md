@@ -28,3 +28,11 @@ If you can't bind to 7888 (already in use by something else), discover whatever 
 ## REPL session
 
 The session persists between evaluations — namespaces and state are maintained. Always use `:reload` when requiring namespaces to pick up changes.
+
+## clj-surgeon caveats
+
+`:cat` returns a different shape for `:form` and `:forms`. `:form name` puts `:source` at the top level; `:forms '[name]'`, even with one name, puts it under `:forms`, one map per name. Reading `:source` off a `:forms` result gives `nil`; read `(map :source (:forms result))`.
+
+A name that matches more than one top-level form, such as a `declare` and its `defn`, fails with `:error-type :ambiguous-form` and exit 1; clj-surgeon never picks one. Its `:matches` list each form's `:line`: rerun with `:line <n>` in place of `:form`. `format-age-days` in `src/knot/output.clj` shows both.
+
+clj-surgeon runs `bb` in the working directory, so a `bb.edn` that does not parse fails every call there. Run it from another directory with an absolute `:file`.

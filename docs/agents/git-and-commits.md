@@ -19,7 +19,13 @@ Forbidden:
 
 ## Pre-commit gate
 
-Before committing:
+Before a commit that touches code, run `bb gate`: it lints, then runs the full suite (see [landing.md](landing.md)). Which paths count as code: "When the suite applies" in [testing.md](testing.md#when-the-suite-applies). Tickets-only and docs-only commits skip it.
 
-1. Run `bb test` — see [testing.md](testing.md).
-2. Run `clj-kondo --lint src test` — see [linting-and-formatting.md](linting-and-formatting.md).
+Two hooks under `.githooks/` enforce this. Enable them once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+- `pre-commit` runs `bb gate` when the staged paths include code, and aborts the commit if it fails.
+- `commit-msg` rejects the AI attribution listed above, case-insensitively, and prints the offending line.

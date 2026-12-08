@@ -1,0 +1,20 @@
+#!/bin/sh
+# Run `bb gate` when the commit stages code. Tickets-only and docs-only
+# commits skip it. Enable once per clone: git config core.hooksPath .githooks
+#
+# Code paths: the gate lints src/ and test/; the suite loads src/, resources/,
+# script/ (the test runner) and test/, reads bb.edn and deps.edn, lints with
+# .clj-kondo/, and compares .claude/skills/knot/ against resources/knot/skill/.
+
+code=$(git diff --cached --name-only --diff-filter=ACMRD |
+  grep -E '^(src|test|script|resources|\.clj-kondo|\.claude/skills/knot)/|^(bb|deps)\.edn$')
+
+if [ -z "$code" ]; then
+  exit 0
+fi
+
+echo "pre-commit: code staged, running bb gate"
+if ! bb gate; then
+  echo "pre-commit: bb gate failed; commit aborted" >&2
+  exit 1
+fi
