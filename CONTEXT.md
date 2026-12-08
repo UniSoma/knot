@@ -113,7 +113,7 @@ _Avoid_: "archiving" / "un-archiving" as actions a command performs (they are co
 ### Ticket body
 
 **Body section**:
-The markdown body is a flat list of sections: every `## ` line opens one, under any name, and it runs to the next `## ` line. `###` and deeper nest *inside* a section — a section never contains another section. Knot's write surfaces own one section each (`--description` writes `## Description`, `--design` writes `## Design`, `add-note` appends inside `## Notes`), so content handed to them carrying its own `#`/`##` heading would open siblings rather than nest, and is refused before the write. `--body` is the one whole-body surface, where `## ` headings are the point.
+The markdown body is a flat list of sections: every `## ` line outside a fenced code block opens one, under any name, and it runs to the next such line. `###` and deeper nest *inside* a section — a section never contains another section. Knot's write surfaces own one section each (`--description` writes `## Description`, `--design` writes `## Design`, `add-note` appends inside `## Notes`), so content handed to them is refused before the write when it carries its own `#`/`##` heading outside a fence, which would open siblings rather than nest, or leaves a fence open, which would swallow the sections after it. `--body` is the one whole-body surface, where `## ` headings are the point.
 _Avoid_: "the description" as a synonym for the body (it is one section of it); "subsection" for a sibling `## ` heading (say "section" — the nesting a body has is `###` inside a section).
 
 **Derived section**:

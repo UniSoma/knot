@@ -6,7 +6,7 @@ type: bug
 priority: 2
 mode: afk
 created: '2026-12-08T19:32:50.928327166Z'
-updated: '2026-12-08T21:02:23.171955235Z'
+updated: '2026-12-08T21:23:30.875140886Z'
 closed: '2026-12-08T21:02:23.171955235Z'
 tags:
 - cli
@@ -28,6 +28,8 @@ links:
 - kno-01m9bnjrjm92
 - kno-01m9bnjrzz99
 - kno-01m9bp7v37bq
+- kno-01m9brmjn910
+- kno-01m9brmjxwtx
 ---
 
 ## Description
