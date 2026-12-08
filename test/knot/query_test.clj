@@ -390,23 +390,23 @@
           c1 {:frontmatter {:id "c1" :status "closed" :parent "p"}}
           c2 {:frontmatter {:id "c2" :status "open"   :parent "p"}}
           c3 {:frontmatter {:id "c3" :status "open"   :parent "p"}}]
-      (is (= [1 3] (query/children-progress [p c1 c2 c3] "p" #{"closed"})))))
+      (is (= [1 3] (get (query/children-progress [p c1 c2 c3] #{"closed"}) "p")))))
 
   (testing "Won't-do / any terminal-status closure counts toward terminal"
     (let [p  {:frontmatter {:id "p" :status "open"}}
           c1 {:frontmatter {:id "c1" :status "closed"    :parent "p"}}
           c2 {:frontmatter {:id "c2" :status "cancelled" :parent "p"}}]
-      (is (= [2 2] (query/children-progress [p c1 c2] "p" #{"closed" "cancelled"})))))
+      (is (= [2 2] (get (query/children-progress [p c1 c2] #{"closed" "cancelled"}) "p")))))
 
-  (testing "[0 0] when id has no children (non-umbrella)"
+  (testing "no entry for a ticket with no children (non-umbrella)"
     (let [a {:frontmatter {:id "a" :status "open"}}]
-      (is (= [0 0] (query/children-progress [a] "a" #{"closed"})))))
+      (is (nil? (get (query/children-progress [a] #{"closed"}) "a")))))
 
   (testing "counts only direct children, not children-of-children"
     (let [p  {:frontmatter {:id "p" :status "open"}}
           c  {:frontmatter {:id "c" :status "open" :parent "p"}}
           gc {:frontmatter {:id "gc" :status "closed" :parent "c"}}]
-      (is (= [0 1] (query/children-progress [p c gc] "p" #{"closed"}))))))
+      (is (= [0 1] (get (query/children-progress [p c gc] #{"closed"}) "p"))))))
 
 (defn- ft
   "Compact ticket constructor for filter tests."
@@ -684,9 +684,9 @@
     (let [tickets [(ct "a" :deps ["b"])
                    (ct "b" :deps ["c"])
                    (ct "c")]]
-      (is (= 2 (query/leverage tickets "c" #{"closed"})))
-      (is (= 1 (query/leverage tickets "b" #{"closed"})))
-      (is (= 0 (query/leverage tickets "a" #{"closed"}))
+      (is (= 2 (get (query/leverage tickets #{"closed"}) "c")))
+      (is (= 1 (get (query/leverage tickets #{"closed"}) "b")))
+      (is (= 0 (get (query/leverage tickets #{"closed"}) "a"))
           "a deps-leaf with no dependents has leverage 0")))
 
   (testing "live-induced severing: a closed intermediary cuts the cone"
@@ -695,13 +695,13 @@
     (let [tickets [(ct "a" :deps ["b"])
                    (ct "b" :status "closed" :deps ["c"])
                    (ct "c")]]
-      (is (= 0 (query/leverage tickets "c" #{"closed"})))))
+      (is (= 0 (get (query/leverage tickets #{"closed"}) "c")))))
 
   (testing "closed dependents are not tallied"
     ;; a(closed) deps c directly. a is reachable but not live => 0.
     (let [tickets [(ct "a" :status "closed" :deps ["c"])
                    (ct "c")]]
-      (is (= 0 (query/leverage tickets "c" #{"closed"})))))
+      (is (= 0 (get (query/leverage tickets #{"closed"}) "c")))))
 
   (testing "deps-leaf with a large cone: many tickets depend on one keystone"
     (let [tickets [(ct "a" :deps ["x"])
@@ -709,20 +709,20 @@
                    (ct "c" :deps ["x"])
                    (ct "d" :deps ["x"])
                    (ct "x")]]
-      (is (= 4 (query/leverage tickets "x" #{"closed"})))))
+      (is (= 4 (get (query/leverage tickets #{"closed"}) "x")))))
 
   (testing "broken refs are dropped (no crash, not counted)"
     (let [tickets [(ct "a" :deps ["ghost"])
                    (ct "x")]]
-      (is (= 0 (query/leverage tickets "x" #{"closed"}))
+      (is (= 0 (get (query/leverage tickets #{"closed"}) "x"))
           "a dep on a missing id never reaches x")
-      (is (= 0 (query/leverage tickets "a" #{"closed"}))
+      (is (= 0 (get (query/leverage tickets #{"closed"}) "a"))
           "a's only dep is broken; a has no live dependents")))
 
   (testing "cycle guard: a deps b, b deps a terminates and excludes self"
     (let [tickets [(ct "a" :deps ["b"])
                    (ct "b" :deps ["a"])]]
-      (is (= 1 (query/leverage tickets "a" #{"closed"}))
+      (is (= 1 (get (query/leverage tickets #{"closed"}) "a"))
           "a reaches b (live); a itself is excluded from the tally")))
 
   (testing "diamond: a live path survives even when a parallel path is severed"
@@ -732,7 +732,7 @@
                    (ct "mid-open" :deps ["base"])
                    (ct "mid-closed" :status "closed" :deps ["base"])
                    (ct "base")]]
-      (is (= 2 (query/leverage tickets "base" #{"closed"}))
+      (is (= 2 (get (query/leverage tickets #{"closed"}) "base"))
           "base's live cone is {mid-open top}; mid-closed severs its own path"))))
 
 (deftest levels-test
@@ -862,46 +862,46 @@
     (let [tickets [(ct "a" :deps ["b"])
                    (ct "b")
                    (ct "c" :deps ["a"])]]
-      (is (= 2 (query/coupling tickets "a" #{"closed"})))
-      (is (= 1 (query/coupling tickets "b" #{"closed"})))
-      (is (= 1 (query/coupling tickets "c" #{"closed"})))))
+      (is (= 2 (get (query/coupling tickets #{"closed"}) "a")))
+      (is (= 1 (get (query/coupling tickets #{"closed"}) "b")))
+      (is (= 1 (get (query/coupling tickets #{"closed"}) "c")))))
 
   (testing ":links count as undirected edges"
     (let [tickets [(ct "a" :links ["b"])
                    (ct "b")]]
-      (is (= 1 (query/coupling tickets "a" #{"closed"})))))
+      (is (= 1 (get (query/coupling tickets #{"closed"}) "a")))))
 
   (testing "deps and links union dedup: a pair joined by both counts once"
     ;; a deps b AND a links b => b is one distinct neighbor, not two.
     (let [tickets [(ct "a" :deps ["b"] :links ["b"])
                    (ct "b")]]
-      (is (= 1 (query/coupling tickets "a" #{"closed"})))))
+      (is (= 1 (get (query/coupling tickets #{"closed"}) "a")))))
 
   (testing ":parent edges are excluded"
     ;; child has parent p; p has child child. Neither carries a :deps/:links
     ;; edge to the other, so coupling is 0 on both.
     (let [tickets [(ct "p")
                    (ct "child" :parent "p")]]
-      (is (= 0 (query/coupling tickets "p" #{"closed"})))
-      (is (= 0 (query/coupling tickets "child" #{"closed"})))))
+      (is (= 0 (get (query/coupling tickets #{"closed"}) "p")))
+      (is (= 0 (get (query/coupling tickets #{"closed"}) "child")))))
 
   (testing "closed neighbors are excluded (live-induced)"
     ;; a deps b(closed) and links c(open). Only c counts => 1.
     (let [tickets [(ct "a" :deps ["b"] :links ["c"])
                    (ct "b" :status "closed")
                    (ct "c")]]
-      (is (= 1 (query/coupling tickets "a" #{"closed"})))))
+      (is (= 1 (get (query/coupling tickets #{"closed"}) "a")))))
 
   (testing "broken refs are dropped"
     (let [tickets [(ct "a" :deps ["ghost"] :links ["b"])
                    (ct "b")]]
-      (is (= 1 (query/coupling tickets "a" #{"closed"}))
+      (is (= 1 (get (query/coupling tickets #{"closed"}) "a"))
           "the dep on a missing id is dropped; only b counts")))
 
   (testing "isolated node has coupling 0"
     (let [tickets [(ct "a")
                    (ct "b")]]
-      (is (= 0 (query/coupling tickets "a" #{"closed"}))))))
+      (is (= 0 (get (query/coupling tickets #{"closed"}) "a"))))))
 
 (deftest connected-components-test
   (testing "two members joined by a deps edge share an ordinal; a singleton is absent"
@@ -1005,3 +1005,10 @@
     (let [tickets [(ct "seed" :status "closed" :deps ["b"])
                    (ct "b")]]
       (is (= #{"seed"} (query/live-component tickets "seed" #{"closed"}))))))
+
+(deftest graph-metric-maps-cover-live-tickets-only-test
+  (testing "leverage and coupling key only live tickets, as levels does"
+    (let [tickets [(ct "a" :deps ["b"])
+                   (ct "b" :status "closed")]]
+      (is (= #{"a"} (set (keys (query/leverage tickets #{"closed"})))))
+      (is (= #{"a"} (set (keys (query/coupling tickets #{"closed"}))))))))

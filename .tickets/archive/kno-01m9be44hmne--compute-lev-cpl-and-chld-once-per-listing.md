@@ -1,24 +1,25 @@
 ---
 id: kno-01m9be44hmne
 title: Compute LEV, CPL and CHLD once per listing
-status: open
+status: closed
 type: task
 priority: 2
 mode: afk
 created: '2026-12-08T18:19:46.100042760Z'
-updated: '2026-12-08T18:23:17.589986599Z'
+updated: '2026-12-08T18:30:43.620178912Z'
+closed: '2026-12-08T18:30:43.620178912Z'
 tags:
 - perf
 - settled
 acceptance:
 - title: LEV, CPL and CHLD are each computed from indexes built once per listing call, not once per row
-  done: false
+  done: true
 - title: '`ls --json`, `ready --json`, `blocked --json`, `closed --json` and `ls --status closed --json` on proj-5000 print output byte-identical to knot@32b8500'
-  done: false
+  done: true
 - title: '`ls --json` and `ready --json` on proj-5000 each run under 700 ms wall (from about 4.8 s and 3.5 s at knot@32b8500)'
-  done: false
+  done: true
 - title: '`show` still renders CHLD for a single umbrella; `bb test` and `clj-kondo --lint src test` pass'
-  done: false
+  done: true
 ---
 
 ## Description
@@ -48,3 +49,13 @@ Class sweep:
 - `listing.clj` `closure-filter` (`query/closure-set`) and `component-filter` (`query/live-component`): out, each runs once per listing.
 - `cli.clj` `show` (`broken-refs`, `inverses`, `attach-children-progress`, `children`): out, one ticket per command, not per row.
 - `knot.check` per-ticket validators: out, they read `:all-ids` and `:status-by-id` built once in the check context.
+
+## Notes
+
+**2026-12-08T18:30:42.274945676Z**
+
+Measured at landing on proj-5000 (5000 tickets, 714 live), median of 3 wall runs through bb -cp src:resources -m knot.main: ls --json 563 ms, ready --json 578 ms; installed knot 0.16.0 on the same machine: 5318 ms and 3653 ms. Output of ls/ready/blocked/closed/ls --status closed (--json and table), show, dep tree, prime --json and check --json is byte-identical to the installed knot.
+
+**2026-12-08T18:30:43.620178912Z**
+
+LEV, CPL and CHLD now come from maps built once per listing: query/leverage, query/coupling and query/children-progress return id-keyed maps. ls --json on proj-5000 went from 5.3 s to 0.56 s, ready --json from 3.7 s to 0.58 s, output unchanged.

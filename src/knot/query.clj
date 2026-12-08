@@ -239,20 +239,25 @@
           docs))
 
 (defn children-progress
-  "Return `[terminal-count total-count]` for the direct children of `id`
-   within `tickets`, mirroring `acceptance/progress`. `total` is the number
-   of tickets whose `:parent` equals `id`; `terminal` is the subset whose
-   `:status` is in `terminal-statuses` (so a `Won't do:` closure counts —
-   the metric is \"off the umbrella's plate\", not \"shipped\"). `[0 0]`
-   when `id` has no children, so callers can treat `(pos? total)` as the
-   umbrella predicate. Counts direct children only — never descendants."
-  [tickets id terminal-statuses]
-  (let [kids     (children tickets id)
-        terminal (count (filter (fn [t]
-                                  (contains? terminal-statuses
-                                             (get-in t [:frontmatter :status])))
-                                kids))]
-    [terminal (count kids)]))
+  "Map of `parent-id -> [terminal-count total-count]` over the direct
+   children in `tickets`, each pair ordered as `acceptance/progress`
+   orders its own. `total` is the number of tickets whose `:parent` is
+   that id; `terminal` is the subset whose `:status` is in
+   `terminal-statuses` (so a `Won't do:` closure counts: the metric is
+   \"off the umbrella's plate\", not \"shipped\"). An id with no children
+   has no entry, so callers read a non-umbrella as `nil`. Counts direct
+   children only, never descendants."
+  [tickets terminal-statuses]
+  (reduce (fn [m t]
+            (let [{:keys [parent status]} (:frontmatter t)]
+              (if (some? parent)
+                (let [[terminal total] (get m parent [0 0])]
+                  (assoc m parent [(cond-> terminal
+                                     (terminal-status? terminal-statuses status) inc)
+                                   (inc total)]))
+                m)))
+          {}
+          tickets))
 
 (defn- resolve-ref-list
   "Map a sequence of ids to inverse-section entries: `{:id ... :ticket ...}`
@@ -444,46 +449,61 @@
           (recur (into (pop stack) (get adj node)) (conj seen node)))
         seen))))
 
+(defn- dependents-by-id
+  "Reverse-:deps adjacency over the ids in `index`: `{d -> #{ids of tickets
+   that list d in their :deps}}`. Broken refs (deps on ids absent from
+   `index`) are dropped."
+  [index tickets]
+  (reduce (fn [m t]
+            (let [tid (get-in t [:frontmatter :id])]
+              (reduce (fn [m* d]
+                        (if (get index d)
+                          (update m* d (fnil conj #{}) tid)
+                          m*))
+                      m
+                      (deps-of t))))
+          {}
+          tickets))
+
 (defn leverage
-  "Count of LIVE tickets that transitively depend on `id` through `:deps`
-   (the directed reverse-:deps cone), computed over the live-induced deps
-   subgraph. A closed (terminal) intermediary is NON-CONDUCTIVE: it severs
-   the cone, so dependents reachable only through it are not counted, and a
-   closed node is never tallied. The row `id` itself is excluded.
+  "Map of `id -> count` for every LIVE ticket in `tickets`: how many live
+   tickets transitively depend on it through `:deps` (the directed
+   reverse-:deps cone), computed over the live-induced deps subgraph. A
+   closed (terminal) intermediary is NON-CONDUCTIVE: it severs the cone, so
+   dependents reachable only through it are not counted, and a closed node
+   is never tallied. The ticket itself is excluded. Closed tickets are
+   absent from the map, as in `levels`.
 
    Cycles are guarded by a visited set and broken refs (deps pointing at
    ids absent from the corpus) are dropped — same conventions as
    `closure-set`/`dep-tree`."
-  [tickets id terminal-statuses]
+  [tickets terminal-statuses]
   (let [index      (index-by-id tickets)
-        ;; reverse-:deps adjacency over known ids only (broken refs dropped):
-        ;; dependents[d] = ids of tickets that list d in their :deps
-        dependents (reduce (fn [m t]
-                             (let [tid (get-in t [:frontmatter :id])]
-                               (reduce (fn [m* d]
-                                         (if (get index d)
-                                           (update m* d (fnil conj #{}) tid)
-                                           m*))
-                                       m
-                                       (deps-of t))))
-                           {}
-                           tickets)]
-    (loop [stack (vec (get dependents id))
-           seen  #{}]
-      (if-let [node (peek stack)]
-        (cond
-          (contains? seen node)
-          (recur (pop stack) seen)
-          ;; closed intermediary severs the cone: mark seen as a cycle guard
-          ;; but do not traverse through it (its own dependents are unreached
-          ;; via this path) and do not tally it (count is live-only).
-          (terminal-status? terminal-statuses (dep-status index node))
-          (recur (pop stack) (conj seen node))
-          :else
-          (recur (into (pop stack) (get dependents node)) (conj seen node)))
-        (count (filter #(and (not= % id)
-                             (live? terminal-statuses (get index %)))
-                       seen))))))
+        dependents (dependents-by-id index tickets)
+        cone-size  (fn [id]
+                     (loop [stack (vec (get dependents id))
+                            seen  #{}]
+                       (if-let [node (peek stack)]
+                         (cond
+                           (contains? seen node)
+                           (recur (pop stack) seen)
+                           ;; closed intermediary severs the cone: mark seen as
+                           ;; a cycle guard but do not traverse through it (its
+                           ;; own dependents are unreached via this path) and
+                           ;; do not tally it (count is live-only).
+                           (terminal-status? terminal-statuses (dep-status index node))
+                           (recur (pop stack) (conj seen node))
+                           :else
+                           (recur (into (pop stack) (get dependents node)) (conj seen node)))
+                         (count (filter #(and (not= % id)
+                                              (live? terminal-statuses (get index %)))
+                                        seen)))))]
+    (into {}
+          (comp (filter (partial live? terminal-statuses))
+                (map (fn [t]
+                       (let [id (get-in t [:frontmatter :id])]
+                         [id (cone-size id)]))))
+          tickets)))
 
 (defn levels
   "Map of `id -> level` for every LIVE ticket in `tickets`: the length of
@@ -507,7 +527,7 @@
    `nil` for them too.
 
    One memoised depth-first pass over the whole corpus, guarded by the
-   on-stack path set — cheaper than the per-row rebuild `leverage` does."
+   on-stack path set."
   [tickets terminal-statuses]
   (let [index (index-by-id tickets)
         memo  (atom {})]
@@ -538,26 +558,36 @@
             tickets))))
 
 (defn coupling
-  "Count of DISTINCT LIVE tickets `id` is directly connected to at one hop
-   through `:deps` (in EITHER direction) or `:links` — the undirected 1-hop
-   degree over those two axes, computed on the live-induced graph.
+  "Map of `id -> count` for every LIVE ticket in `tickets`: how many
+   DISTINCT live tickets it is directly connected to at one hop through
+   `:deps` (in EITHER direction) or `:links` — the undirected 1-hop degree
+   over those two axes, computed on the live-induced graph. Closed tickets
+   are absent from the map, as in `levels`.
 
    `:parent` is excluded. Both directions of `:deps` count: forward
-   `(:deps fm)` plus reverse (tickets that list `id` in their own `:deps`).
-   Neighbors are deduped across axes, so a pair joined by BOTH a dep and a
-   link counts once. Closed (terminal) neighbors and broken refs (ids absent
-   from the corpus) are dropped, and `id` itself is never counted."
-  [tickets id terminal-statuses]
+   `(:deps fm)` plus reverse (tickets that list the id in their own
+   `:deps`). Neighbors are deduped across axes, so a pair joined by BOTH a
+   dep and a link counts once. Closed (terminal) neighbors and broken refs
+   (ids absent from the corpus) are dropped, and the ticket itself is never
+   counted."
+  [tickets terminal-statuses]
   (let [index        (index-by-id tickets)
-        fm           (:frontmatter (get index id))
-        forward      (concat (:deps fm) (:links fm))
-        reverse-deps (map #(get-in % [:frontmatter :id]) (blocking tickets id))
-        neighbors    (disj (into #{} (concat forward reverse-deps)) id)]
-    (->> neighbors
-         (map index)
-         (filter some?)
-         (filter #(live? terminal-statuses %))
-         count)))
+        reverse-deps (dependents-by-id index tickets)
+        degree       (fn [id]
+                       (let [fm        (:frontmatter (get index id))
+                             forward   (concat (:deps fm) (:links fm))
+                             neighbors (disj (into #{} (concat forward (get reverse-deps id))) id)]
+                         (->> neighbors
+                              (map index)
+                              (filter some?)
+                              (filter #(live? terminal-statuses %))
+                              count)))]
+    (into {}
+          (comp (filter (partial live? terminal-statuses))
+                (map (fn [t]
+                       (let [id (get-in t [:frontmatter :id])]
+                         [id (degree id)]))))
+          tickets)))
 
 (defn connected-components
   "Partition the LIVE-INDUCED undirected graph of `tickets` into connected

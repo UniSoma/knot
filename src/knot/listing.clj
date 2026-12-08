@@ -120,16 +120,16 @@
   [k]
   (fn [row] (when (contains? row k) {k (get row k)})))
 
-(defn- attach-per-row
-  "`:attach` computing `(f corpus id terminal-statuses)` for each LIVE
-   row; a closed row (one `list --status closed` surfaces) gets `nil`,
-   since it is not a node of the live-induced graph the metric is
-   defined over."
+(defn- attach-live-from-map
+  "Like `attach-from-map`, except that a closed row (one `list --status
+   closed` surfaces) gets `nil` by its own status, since it is not a node
+   of the live-induced graph the metric is defined over."
   [k f]
   (fn [rows corpus terminal-statuses]
-    (mapv #(assoc % k (when-not (closed? terminal-statuses %)
-                        (f corpus (id %) terminal-statuses)))
-          rows)))
+    (let [m (f corpus terminal-statuses)]
+      (mapv #(assoc % k (when-not (closed? terminal-statuses %)
+                          (get m (id %))))
+            rows))))
 
 (defn- attach-from-map
   "`:attach` computing `(f corpus terminal-statuses)` ONCE — an id → value
@@ -149,10 +149,12 @@
    predicate the cell and JSON key on. Public because `show` attaches it
    to a single ticket outside any view."
   [rows corpus terminal-statuses]
-  (mapv (fn [t]
-          (let [[_ total :as cp] (query/children-progress corpus (id t) terminal-statuses)]
-            (cond-> t (pos? total) (assoc :children-progress cp))))
-        rows))
+  (let [progress (query/children-progress corpus terminal-statuses)]
+    (mapv (fn [t]
+            (if-let [cp (get progress (id t))]
+              (assoc t :children-progress cp)
+              t))
+          rows)))
 
 (defn attach-doc-types
   "Attach `:doc-types` to each row, as the sorted distinct types of the
@@ -225,14 +227,14 @@
     :note   "distinct types of the documents the ticket owns, comma-separated, `-` when it owns none. The column appears only when some row in the view owns a document. Answers whether a ticket already has a spec without opening it. --json adds `doc_types`, on owning rows only."}
    {:key :leverage :header "LEV" :align :right
     :sources live-sources
-    :attach (attach-per-row :leverage query/leverage)
+    :attach (attach-live-from-map :leverage query/leverage)
     :shown? (fn [rows] (some #(contains? % :leverage) rows))
     :cell   (int-or-dash :leverage)
     :json   (when-attached :leverage)
     :note   "leverage: how many live tickets transitively depend on this one through deps — its forward unblocking cone, the ticket itself excluded. Close a high-LEV ticket to move the most other work toward ready. `-` on a closed row surfaced by --status closed — the metric is defined over the live graph only. --json field `leverage` on every row of these three commands, null exactly on a closed row."}
    {:key :coupling :header "CPL" :align :right
     :sources live-sources
-    :attach (attach-per-row :coupling query/coupling)
+    :attach (attach-live-from-map :coupling query/coupling)
     :shown? (fn [rows] (some #(contains? % :coupling) rows))
     :cell   (int-or-dash :coupling)
     :json   (when-attached :coupling)
