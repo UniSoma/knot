@@ -4,6 +4,8 @@ The command `clj-nrepl-eval` is installed on your path for evaluating Clojure co
 
 **Default port: 7888.** The dev container's `.aishell/config.yaml` runs `bb nrepl-server 7888` on entry, so the REPL is normally already up — use it directly without discovery.
 
+`bb nrepl-server` runs the `nrepl-server` task in `bb.edn`, which shadows the built-in and puts `test/` on the classpath, so test namespaces load with no setup: `(require 'knot.version-test) (clojure.test/run-tests 'knot.version-test)`.
+
 **Evaluate code:**
 
 `clj-nrepl-eval -p 7888 "<clojure-code>"`

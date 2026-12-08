@@ -75,6 +75,17 @@
              (when (pos? (+ fail error))
                (System/exit 1)))))))}
 
+  nrepl-server
+  {:doc "Start the dev nREPL with test/ on the classpath (port arg, default 1667); shadows the built-in"
+   :override-builtin true
+   :task
+   (do
+     (cp/add-classpath "test")
+     (require '[babashka.nrepl.server])
+     ((resolve 'babashka.nrepl.server/start-server!)
+      {:port (parse-long (or (first *command-line-args*) "1667"))})
+     (deref (promise)))}
+
   gate
   {:doc "Pre-commit gate: clj-kondo, then the full test suite; stops at the first failing step"
    ;; The skill-copy check (.claude/skills/knot/ against resources/knot/skill/)
