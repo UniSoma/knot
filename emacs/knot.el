@@ -144,6 +144,12 @@ non-active/non-terminal statuses)."
 `allowed_values.terminal_statuses', e.g. `closed' by default)."
   :group 'knot)
 
+(defface knot-status-deferred
+  '((t :inherit shadow))
+  "Face for the project's deferred status (per `knot info --json's
+`allowed_values.deferred_status', e.g. `deferred')."
+  :group 'knot)
+
 (defface knot-priority-0
   '((t :inherit error :weight bold))
   "Face for priority 0 (highest)."
@@ -241,16 +247,19 @@ referent has a status in `terminal_statuses'."
   "Propertize STATUS string with the face matching its role in the project.
 Roles come from the current `knot info --json' envelope: STATUS matches
 `allowed_values.active_status' gets `knot-status-active', anything in
-`allowed_values.terminal_statuses' gets `knot-status-terminal', and
+`allowed_values.terminal_statuses' gets `knot-status-terminal',
+`allowed_values.deferred_status' gets `knot-status-deferred', and
 everything else (including the default `open') gets `knot-status-open'.
 This lets custom status sets in `.knot.edn' be colored by role rather
 than by literal name."
   (let* ((active   (knot-info-allowed-values 'active_status))
          (terminal (knot-info-allowed-values 'terminal_statuses))
+         (deferred (knot-info-allowed-values 'deferred_status))
          (face (cond
                 ((or (null status) (string-empty-p status)) nil)
                 ((equal status active) 'knot-status-active)
                 ((member status terminal) 'knot-status-terminal)
+                ((equal status deferred) 'knot-status-deferred)
                 (t 'knot-status-open))))
     (knot-format-propertize (or status "") face)))
 
@@ -474,6 +483,17 @@ FIELD is a symbol such as `statuses', `types', `modes', or
   (let* ((data (knot-info-current))
          (allowed (alist-get 'allowed_values data)))
     (alist-get field allowed)))
+
+(defun knot-deferral-on-p ()
+  "Return the project's deferred status, or nil when deferral is off.
+Reads `allowed_values.deferred_status' from `knot info --json'; a
+CLI that predates deferral omits the field, which reads as off."
+  (knot-info-allowed-values 'deferred_status))
+
+(defun knot--require-deferral ()
+  "Return the project's deferred status, or signal that deferral is off."
+  (or (knot-deferral-on-p)
+      (user-error "knot: deferral is off in this project")))
 
 (defun knot-info-defaults (field)
   "Return FIELD's entry from `defaults' in the current info envelope.
@@ -744,6 +764,11 @@ Each entry is (KEY . VALUE) where KEY is a symbol from
 the boolean `acceptance-complete' filter).  Filters with nil or
 empty-string values are treated as unset.")
 
+(defvar-local knot-list--show-deferred nil
+  "Non-nil when this `knot-list-mode' buffer shows deferred tickets.
+Off in a new buffer, kept across view switches and refresh, and
+cleared by `knot-list-clear-filters'.  The closed view ignores it.")
+
 (defconst knot-list--filter-keys
   '(mode type status tag assignee priority parent closure component limit acceptance-complete)
   "Filter keys accepted by the list views, in display order.")
@@ -764,15 +789,16 @@ empty-string values are treated as unset.")
 
 (defun knot-list--view-accepts-p (view key)
   "Return non-nil when VIEW accepts filter KEY.
-Every view accepts every filter except `component', which the CLI
-exposes only on list/ready/blocked (the closed command has no
---component; ADR 0014).  So a `component' filter carried into the
-closed view is pruned by `knot-list--effective-filters' here and
-silently restored on return to a live view.  `parent' does not
+The closed view drops two keys; every other view accepts every
+key.  `component' is exposed by the CLI only on list/ready/blocked
+(the closed command has no --component; ADR 0014), so a `component'
+filter carried into the closed view is pruned by
+`knot-list--effective-filters' here and silently restored on return
+to a live view.  KEY `deferred' stands for the show-deferred toggle,
+which the closed view ignores the same way.  `parent' does not
 exercise this divergence: --parent is accepted by all four list
-views; only `prime' lacks it, and `prime' is not a list view this
-transient drives."
-  (not (and (eq view 'closed) (eq key 'component))))
+views."
+  (not (and (eq view 'closed) (memq key '(component deferred)))))
 
 (defun knot-list--filter-string-value (value)
   "Return VALUE as a non-empty filter string, or nil when unset."
@@ -790,16 +816,29 @@ transient drives."
            when (and canonical (knot-list--view-accepts-p view key))
            collect (cons key canonical)))
 
-(defun knot-list--build-args (view filters)
+(defun knot-list--build-args (view filters &optional deferred)
   "Return CLI argv for VIEW with FILTERS applied.
 Drops filters whose values are nil/empty or that VIEW does not
-accept."
-  (let ((args (list (symbol-name view))))
-    (dolist (entry (knot-list--effective-filters view filters))
+accept.  DEFERRED, the project's deferred status, adds the deferred
+tickets a live view leaves out: it joins a status filter as one more
+--status, and with no status filter every non-terminal status goes
+as --status.  The closed view ignores it."
+  (let* ((effective (knot-list--effective-filters view filters))
+         (args (list (symbol-name view))))
+    (dolist (entry effective)
       (let* ((key (car entry))
              (value (cdr entry))
              (flag (cdr (assq key knot-list--filter-cli-flags))))
         (setq args (append args (list flag value)))))
+    (when (and deferred (knot-list--view-accepts-p view 'deferred))
+      (let ((statuses
+             (if (assq 'status effective)
+                 (list deferred)
+               (let ((terminal (knot-info-allowed-values 'terminal_statuses)))
+                 (seq-remove (lambda (status) (member status terminal))
+                             (knot-info-allowed-values 'statuses))))))
+        (dolist (status statuses)
+          (setq args (append args (list "--status" status))))))
     args))
 
 ;;;; Sort state (knot-list module)
@@ -966,10 +1005,13 @@ When SORT is non-nil, render its key + direction between the view tag
 and the filter chips (e.g. \"[ready] sort=priority↑ mode=afk\").
 When COUNT is non-nil, render it as a bare integer immediately after
 the view tag (e.g. \"[ready] 12 sort=priority↑ mode=afk\").
+When `knot-list--show-deferred' is on, deferral is on in the
+project and VIEW accepts it, appends `+deferred' after the filter
+chips.
 When `knot-list--marks' is non-empty, appends a right-aligned
 `[N marked]' chunk via an inline `:align-to' display spec, so the
 operational mark state sits visually apart from the filter context.
-Note: `mode-line-format-right-align' cannot be used here — its
+`mode-line-format-right-align' cannot be used here: its
 underlying helper hardcodes a lookup in `mode-line-format' and so
 miscomputes the right edge when invoked from `header-line-format'."
   (let* ((view-tag (propertize (format "[%s]" view)
@@ -994,7 +1036,12 @@ miscomputes the right edge when invoked from `header-line-format'."
          (filter-part (if flag-strs
                           (string-join flag-strs " ")
                         (propertize "(no filters)" 'face 'shadow)))
-         (left (string-join (delq nil (list view-tag count-tag sort-tag filter-part))
+         (deferred-tag (when (and knot-list--show-deferred
+                                  (knot-deferral-on-p)
+                                  (knot-list--view-accepts-p view 'deferred))
+                         "+deferred"))
+         (left (string-join (delq nil (list view-tag count-tag sort-tag
+                                            filter-part deferred-tag))
                             " "))
          (marks-tag (when knot-list--marks
                       (propertize (format "[%d marked]"
@@ -1023,6 +1070,7 @@ miscomputes the right edge when invoked from `header-line-format'."
     (keymap-set map "RET" #'knot-list-show-at-point)
     (keymap-set map "s" #'knot-start)
     (keymap-set map "x" #'knot-close)
+    (keymap-set map "z" #'knot-defer-toggle)
     (keymap-set map "K" #'knot-delete)
     (keymap-set map "," #'knot-update-from-show)
     (keymap-set map "m" #'knot-list-mark)
@@ -1110,15 +1158,18 @@ clears active filters; `o' opens the sort transient; `g' re-fetches.
 
 (defun knot-list--render ()
   "Refetch and redisplay the current buffer's view, preserving point.
-Uses buffer-local `knot-list--view' and `knot-list--filters'.  The raw
-CLI rows are cached in `knot-list--rows' so subsequent sort changes
-(via the sort transient) can re-render without another subprocess.
+Uses buffer-local `knot-list--view', `knot-list--filters' and
+`knot-list--show-deferred'.  The raw CLI rows are cached in
+`knot-list--rows' so subsequent sort changes (via the sort
+transient) can re-render without another subprocess.
 Hydrates `knot-list--sort' from `tabulated-list-sort-key' first so a
 preceding `S' keypress is preserved across the refetch."
   (unless (derived-mode-p 'knot-list-mode)
     (user-error "knot-list--render: not in a knot-list-mode buffer"))
   (knot-list--hydrate-sort-from-table)
-  (let ((args (knot-list--build-args knot-list--view knot-list--filters)))
+  (let ((args (knot-list--build-args
+               knot-list--view knot-list--filters
+               (and knot-list--show-deferred (knot-deferral-on-p)))))
     (setq knot-list--rows (knot-cli-call args)))
   (knot-list--rerender))
 
@@ -1621,10 +1672,20 @@ component filter, leaving other active filters intact."
     (knot-list--set-filter 'component (car (knot-update--ticket-ids)))
     (knot-list--render))))
 
+(defun knot-list-toggle-deferred ()
+  "Show or hide deferred tickets in this list buffer, in every live view.
+Signals a `user-error' when deferral is off in this project."
+  (interactive)
+  (knot--require-deferral)
+  (setq knot-list--show-deferred (not knot-list--show-deferred))
+  (knot-list--render))
+
 (defun knot-list-clear-filters ()
-  "Clear every active filter on the current list buffer and re-render."
+  "Clear every active filter on the current list buffer and re-render.
+Hides deferred tickets again too."
   (interactive)
   (setq knot-list--filters nil)
+  (setq knot-list--show-deferred nil)
   (knot-list--render))
 
 (transient-define-prefix knot-list-filter ()
@@ -1635,7 +1696,9 @@ the buffer-local filter state, and re-renders.  `c' scopes the
 view to the component of the single marks-or-cursor seed and `C'
 to the closure of the marks-or-cursor seeds (both no-prompt;
 `C-u c'/`C-u C' clear them; the two are mutually exclusive, so
-setting one clears the other).  `R' clears every filter at once."
+setting one clears the other).  `d' shows or hides deferred
+tickets, and is hidden when deferral is off.  `R' clears every
+filter at once."
   ["Filter"
    ("m" "mode"                  knot-list-filter-set-mode)
    ("t" "type"                  knot-list-filter-set-type)
@@ -1647,7 +1710,9 @@ setting one clears the other).  `R' clears every filter at once."
    ("c" "component"             knot-list-filter-set-component)
    ("C" "closure"               knot-list-filter-set-closure)
    ("l" "limit"                 knot-list-filter-set-limit)
-   ("A" "acceptance-complete"   knot-list-filter-set-acceptance-complete)]
+   ("A" "acceptance-complete"   knot-list-filter-set-acceptance-complete)
+   ("d" "show deferred"         knot-list-toggle-deferred
+    :if knot-deferral-on-p)]
   ["Other"
    ("R" "clear all"             knot-list-clear-filters)])
 
@@ -1798,6 +1863,7 @@ INFO scopes the buffer to its worktree."
     (keymap-set map "," #'knot-update-from-show)
     (keymap-set map "s" #'knot-start)
     (keymap-set map "x" #'knot-close)
+    (keymap-set map "z" #'knot-defer-toggle)
     (keymap-set map "K" #'knot-delete)
     (keymap-set map "e" #'knot-show-edit-description)
     (keymap-set map "d" #'knot-show-edit-design)
@@ -3741,6 +3807,46 @@ propagates to every visible knot.el buffer for this project via
     (knot--after-mutation)))
 
 
+
+;;;; Deferral (defer / undefer)
+;;
+;; `knot defer' and `knot undefer' write cascaded descendants but
+;; return only the named tickets, so the buffers refresh rather than
+;; patch rows.
+
+(defun knot-defer--status (id)
+  "Return ID's status as the current buffer shows it."
+  (if (derived-mode-p 'knot-show-mode)
+      (alist-get 'status knot-show--data)
+    (alist-get 'status (seq-find (lambda (row) (equal id (alist-get 'id row)))
+                                 knot-list--rows))))
+
+;;;###autoload
+(defun knot-defer-toggle ()
+  "Defer the contextual tickets, or undefer them when already deferred.
+Tickets are the show buffer's, the marked rows, or the row at point
+(see `knot-update--ticket-ids'), sent in one `knot defer' or
+`knot undefer' call.  Refuses a marked set that mixes deferred and
+other tickets.  Defer prompts for a summary, passed as `--summary'
+when non-empty.  Signals a `user-error' when the CLI refuses, and
+before any CLI call when deferral is off in the project."
+  (interactive)
+  (let* ((deferred (knot--require-deferral))
+         (ids (knot-update--ticket-ids))
+         (directions (seq-uniq
+                      (mapcar (lambda (id)
+                                (equal deferred (knot-defer--status id)))
+                              ids))))
+    (when (cdr directions)
+      (user-error "knot: the marked tickets mix deferred and not deferred"))
+    (if (car directions)
+        (knot-cli-call (cons "undefer" ids))
+      (let ((summary (read-string "defer summary (empty for none): ")))
+        (knot-cli-call (append (cons "defer" ids)
+                               (unless (string-empty-p summary)
+                                 (list "--summary" summary))))))
+    (knot--after-mutation)))
+
 ;;;; Delete (knot-delete — bare + cascade)
 ;;
 ;; `K' in list / show invokes `knot-delete' against the contextual id
@@ -4396,10 +4502,11 @@ are intentionally not refreshed; `g' (`knot-refresh') remains the
 manual escape hatch in any knot.el buffer.
 
 Every mutating command (`knot-update--commit', `knot-start',
-`knot-close', the AC and dep / link interactions, the capture
-commit, the emacsclient escape hatch, and `knot-create--run') calls
-this in place of a self-only `knot-show--refresh' so a status
-change in show propagates to a visible list buffer alongside it."
+`knot-close', `knot-defer-toggle', the AC and dep / link
+interactions, the capture commit, the emacsclient escape hatch, and
+`knot-create--run') calls this in place of a self-only
+`knot-show--refresh' so a status change in show propagates to a
+visible list buffer alongside it."
   (let ((root (file-truename (or project-root default-directory))))
     (knot-info-invalidate root)
     (dolist (buf (buffer-list))
@@ -4447,8 +4554,8 @@ buffer."
 ;; restore); reload `knot.el' to revert.
 
 (defvar knot-evil--stock-keys
-  '((knot-list-mode-map . ("l" "r" "b" "c" "F" "," "g"))
-    (knot-show-mode-map . ("," "e" "d" "b" "n" "p" "g"))
+  '((knot-list-mode-map . ("l" "r" "b" "c" "F" "," "g" "z"))
+    (knot-show-mode-map . ("," "e" "d" "b" "n" "p" "g" "z"))
     (knot-info-mode-map . ("g"))
     (knot-deps-mode-map . ("g" "n" "p"))
     (knot-document-mode-map . ("," "e" "g")))
@@ -4468,6 +4575,7 @@ binding under the evil scheme.")
      ("o"       . knot-list-sort)
      ("s"       . knot-start)
      ("x"       . knot-close)
+     ("z"       . knot-defer-toggle)
      ("K"       . knot-delete)
      ("M"       . knot-update-from-show)
      ("m"       . knot-list-mark)
@@ -4486,6 +4594,7 @@ binding under the evil scheme.")
      ("r"       . knot-show-retitle-ac)
      ("s"       . knot-start)
      ("x"       . knot-close)
+     ("z"       . knot-defer-toggle)
      ("K"       . knot-delete)
      ("M"       . knot-update-from-show)
      ("["       . knot-show-prev-ticket)

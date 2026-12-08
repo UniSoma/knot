@@ -84,6 +84,27 @@ buffer shows a notice in place of its contents.
 Documents need knot CLI 0.15.0 or later. With an older CLI, knot.el
 warns, and the section always reads `_(no documents)_`.
 
+## Deferral
+
+`z` in the list or show buffer defers the ticket at point, or
+undefers it when it is already deferred. Defer asks for a summary,
+recorded as a note when non-empty; undefer asks nothing. With marks
+in the list buffer, `z` sends every marked id in one call and
+refuses a marked set that mixes deferred and other tickets. A deferral
+that cascades down `:parent` shows up on the refresh that follows.
+
+The list views hide deferred tickets. `f` → `d` shows them in the
+current list buffer: with no status filter the view asks for every
+non-terminal status, and with one it adds the deferred status. The
+header line reads `+deferred` while it is on. It is off in a new
+list buffer, kept across `l` / `r` / `b` and `g`, ignored by the
+closed view, and cleared by `F`. The deferred status renders in the
+`knot-status-deferred` face.
+
+When the project has deferral off, `z` and
+`knot-list-toggle-deferred` signal
+`knot: deferral is off in this project` and `f` hides `d`.
+
 ## Timestamps
 
 The show buffer renders the `created`, `updated`, and `closed` fields
@@ -187,6 +208,7 @@ state; `C-c C-c` commits and `C-c C-k` discards regardless of state.
 |                        | `o`          | `knot-list-sort`                   |
 |                        | `s`          | `knot-start`                       |
 |                        | `x`          | `knot-close`                       |
+|                        | `z`          | `knot-defer-toggle`                |
 |                        | `K`          | `knot-delete`                      |
 |                        | `M`          | `knot-update-from-show` (transient)|
 |                        | `m`          | `knot-list-mark`                   |
@@ -201,6 +223,7 @@ state; `C-c C-c` commits and `C-c C-k` discards regardless of state.
 |                        | `r`          | `knot-show-retitle-ac`             |
 |                        | `s`          | `knot-start`                       |
 |                        | `x`          | `knot-close`                       |
+|                        | `z`          | `knot-defer-toggle`                |
 |                        | `K`          | `knot-delete`                      |
 |                        | `M`          | `knot-update-from-show` (transient)|
 |                        | `[` / `]`    | prev / next ticket                 |
@@ -321,7 +344,8 @@ empty input is a silent no-op.
 The `f` transient (`knot-list-filter`) scopes the active view via the
 same flags the CLI accepts: `m` mode, `t` type, `s` status, `T` tag,
 `a` assignee, `p` priority (0..4), `P` parent, `c` component, `C`
-closure, `l` limit, `A` acceptance-complete, `R` clear all. Empty input on any prompt
+closure, `l` limit, `A` acceptance-complete, `d` show deferred (see
+[Deferral](#deferral)), `R` clear all. Empty input on any prompt
 clears the filter for that dimension. Every filter composes
 (intersects) with the rest and shows in the header-line as
 `<flag>=<value>`.

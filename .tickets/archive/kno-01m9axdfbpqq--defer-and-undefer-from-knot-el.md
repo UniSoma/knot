@@ -1,20 +1,21 @@
 ---
 id: kno-01m9axdfbpqq
 title: Defer and undefer from knot.el
-status: open
+status: closed
 type: feature
 priority: 3
 mode: hitl
 created: '2026-12-08T13:27:46.263149162Z'
-updated: '2026-12-08T15:36:15.822481312Z'
+updated: '2026-12-08T15:48:28.476169702Z'
+closed: '2026-12-08T15:48:28.476169702Z'
 tags:
 - deferral
 - emacs
 acceptance:
 - title: knot.el can defer and undefer the ticket at point
-  done: false
+  done: true
 - title: knot.el list buffers hide deferred tickets by default and can toggle them on
-  done: false
+  done: true
 deps:
 - kno-01m9axdf2et0
 ---
@@ -51,3 +52,7 @@ Design settled (grilling session):
 - **Face.** New `knot-status-deferred` face inheriting `shadow`, picked by `knot-format-status` when the status equals `deferred_status`.
 - **Deferral off.** When `allowed_values.deferred_status` is null or absent (an older CLI), `z` and the toggle stay bound but signal `user-error "knot: deferral is off in this project"` without calling the CLI; the `f d` entry is hidden with `:if`. `knot-minimum-cli-version` stays at 0.16.0.
 - **Out of scope.** The deferred count (dropped from the description); the deps tree keeps ○ for deferred tickets, since a deferred ticket still blocks.
+
+**2026-12-08T15:48:28.476169702Z**
+
+knot.el defers and undefers with z in the list and show buffers (marks send one call; a mixed marked set is refused), and f d shows deferred tickets in the list buffer with a +deferred header chip and the knot-status-deferred face. Both refuse with a user-error when deferral is off; f d is hidden then.

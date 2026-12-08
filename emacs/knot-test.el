@@ -68,12 +68,21 @@ space-joined argv, with the JSON envelope printed for it."
 
 (defconst knot-test--doc-id "ty-01aaaaaaaa-dxahg")
 
+(defvar knot-test--deferral nil
+  "Non-nil makes `knot-test--info' report deferral on, as `deferred'.")
+
 (defun knot-test--info (root)
-  "Return the `info' envelope for a project rooted at ROOT."
+  "Return the `info' envelope for a project rooted at ROOT.
+Deferral is off unless `knot-test--deferral' is non-nil."
   (knot-test--ok `((project . ((name . "demo") (prefix . "ty")
                                (knot_version . "0.15.0")))
                    (paths . ((project_root . ,root)))
-                   (allowed_values . ((terminal_statuses . ["closed"])
+                   (allowed_values . ((statuses . ["open" "in_progress"
+                                                   "deferred" "closed"])
+                                      (active_status . "in_progress")
+                                      (terminal_statuses . ["closed"])
+                                      (deferred_status
+                                       . ,(and knot-test--deferral "deferred"))
                                       (doc_types . ["spec" "plan" "other"])))
                    (defaults . ((default_doc_type . "other"))))))
 
@@ -819,6 +828,170 @@ ANSWER.  BODY sees `prompts' as `knot-test--with-prompts' does and
 
 (ert-deftest knot-test-minimum-cli-version ()
   (should (equal "0.16.0" (default-value 'knot-minimum-cli-version))))
+
+;;;; Deferral
+
+(defun knot-test--status-row (id status)
+  "Return a `list' row for ID in STATUS."
+  (cons (cons 'status status)
+        (assq-delete-all 'status (knot-test--list-row id))))
+
+(defmacro knot-test--deferring (rows summary &rest body)
+  "Run BODY in a list buffer of ROWS with deferral on.
+`show' reports the ticket deferred, `defer' and `undefer' answer
+ok, and a summary prompt answers SUMMARY.
+BODY sees `prompts' as `knot-test--with-prompts' does and
+`mutations', the number of `knot--after-mutation' calls."
+  (declare (indent 2))
+  `(let ((knot-test--deferral t))
+     (knot-test--in-project
+         (list (cons "list*" (knot-test--ok (vconcat ,rows)))
+               (cons "ready*" (knot-test--ok (vconcat ,rows)))
+               (cons "blocked*" (knot-test--ok (vconcat ,rows)))
+               (cons "closed*" (knot-test--ok []))
+               (cons "show*" (string-replace
+                              "\"status\":\"open\"" "\"status\":\"deferred\""
+                              (knot-test--show nil)))
+               (cons "defer*" (knot-test--ok []))
+               (cons "undefer*" (knot-test--ok [])))
+       (knot-list)
+       (goto-char (point-min))
+       (search-forward "ty-01" nil t)
+       (let ((mutations 0))
+         (cl-letf (((symbol-function 'knot--after-mutation)
+                    (lambda (&rest _) (setq mutations (1+ mutations)))))
+           (knot-test--with-prompts (:title ,summary)
+             ,@body))))))
+
+(ert-deftest knot-test-defer-at-point-sends-summary-and-refreshes ()
+  (knot-test--deferring (list (knot-test--status-row "ty-01aaaaaaaa" "open")) "not now"
+    (knot-defer-toggle)
+    (should (equal "defer summary (empty for none): " (nth 1 (car prompts))))
+    (should (equal '(("defer" "ty-01aaaaaaaa" "--summary" "not now" "--json"))
+                   (knot-test--argvs "defer")))
+    (should (= 1 mutations))))
+
+(ert-deftest knot-test-defer-empty-summary-sends-no-summary ()
+  (knot-test--deferring (list (knot-test--status-row "ty-01aaaaaaaa" "open")) ""
+    (knot-defer-toggle)
+    (should (equal '(("defer" "ty-01aaaaaaaa" "--json"))
+                   (knot-test--argvs "defer")))))
+
+(ert-deftest knot-test-undefer-from-show-buffer-prompts-nothing ()
+  (knot-test--deferring nil "unused"
+    (knot-show "ty-01aaaaaaaa")
+    (knot-defer-toggle)
+    (should-not prompts)
+    (should (equal '(("undefer" "ty-01aaaaaaaa" "--json"))
+                   (knot-test--argvs "undefer")))
+    (should-not (knot-test--argvs "defer"))
+    (should (= 1 mutations))))
+
+(ert-deftest knot-test-undefer-marked-runs-one-call ()
+  (knot-test--deferring (list (knot-test--status-row "ty-01aaaaaaaa" "deferred")
+                              (knot-test--status-row "ty-01bbbbbbbb" "deferred"))
+      "unused"
+    (setq knot-list--marks '("ty-01aaaaaaaa" "ty-01bbbbbbbb"))
+    (knot-defer-toggle)
+    (should (equal '(("undefer" "ty-01aaaaaaaa" "ty-01bbbbbbbb" "--json"))
+                   (knot-test--argvs "undefer")))))
+
+(ert-deftest knot-test-defer-mixed-marks-refused ()
+  (knot-test--deferring (list (knot-test--status-row "ty-01aaaaaaaa" "deferred")
+                              (knot-test--status-row "ty-01bbbbbbbb" "open"))
+      "unused"
+    (setq knot-list--marks '("ty-01aaaaaaaa" "ty-01bbbbbbbb"))
+    (should-error (knot-defer-toggle) :type 'user-error)
+    (should-not prompts)
+    (should-not (knot-test--argvs "defer"))
+    (should-not (knot-test--argvs "undefer"))
+    (should (= 0 mutations))))
+
+(ert-deftest knot-test-deferral-off-refuses-without-calling-the-cli ()
+  (knot-test--in-project
+      `(("list*" . ,(knot-test--ok (vector (knot-test--list-row "ty-01aaaaaaaa")))))
+    (knot-list)
+    (dolist (command '(knot-defer-toggle knot-list-toggle-deferred))
+      (should (equal "knot: deferral is off in this project"
+                     (cadr (should-error (funcall command) :type 'user-error)))))
+    (should-not (knot-deferral-on-p))
+    (should-not (knot-test--argvs "defer"))
+    (should-not (knot-test--argvs "undefer"))
+    (should (= 1 (length (knot-test--argvs "list"))))))
+
+(ert-deftest knot-test-list-hides-deferred-until-toggled ()
+  (knot-test--deferring (list (knot-test--list-row "ty-01aaaaaaaa")) "unused"
+    (should (knot-deferral-on-p))
+    (should (equal '("list" "--json") (car (last (knot-test--argvs "list")))))
+    (should-not (string-match-p "+deferred" header-line-format))
+    (knot-list-toggle-deferred)
+    (should (equal '("list" "--status" "open" "--status" "in_progress"
+                     "--status" "deferred" "--json")
+                   (car (last (knot-test--argvs "list")))))
+    (should (string-match-p "+deferred" header-line-format))
+    ;; A status filter gets the deferred status appended.
+    (knot-list--set-filter 'status "open")
+    (knot-list--render)
+    (should (equal '("list" "--status" "open" "--status" "deferred" "--json")
+                   (car (last (knot-test--argvs "list")))))
+    ;; Kept across a view switch; the closed view ignores it.
+    (knot-list-view-ready)
+    (should (equal '("ready" "--status" "open" "--status" "deferred" "--json")
+                   (car (last (knot-test--argvs "ready")))))
+    (knot-list-view-blocked)
+    (should (equal '("blocked" "--status" "open" "--status" "deferred" "--json")
+                   (car (last (knot-test--argvs "blocked")))))
+    (knot-list-view-closed)
+    (should (equal '("closed" "--status" "open" "--json")
+                   (car (last (knot-test--argvs "closed")))))
+    (should-not (string-match-p "+deferred" header-line-format))
+    ;; It comes back on return to a live view, and survives `g'.
+    (knot-list-view-list)
+    (knot-refresh)
+    (should (equal '("list" "--status" "open" "--status" "deferred" "--json")
+                   (car (last (knot-test--argvs "list")))))
+    (should (string-match-p "+deferred" header-line-format))
+    ;; F clears it with the other filters.
+    (knot-list-clear-filters)
+    (should (equal '("list" "--json") (car (last (knot-test--argvs "list")))))
+    (knot-list-toggle-deferred)
+    (knot-list-toggle-deferred)
+    (should (equal '("list" "--json") (car (last (knot-test--argvs "list")))))))
+
+(ert-deftest knot-test-defer-refusal-is-user-error-without-refresh ()
+  (let ((knot-test--deferral t))
+    (knot-test--in-project
+        `(("list*" . ,(knot-test--ok (vector (knot-test--list-row "ty-01aaaaaaaa"))))
+          ("defer*" . ,(knot-test--error "invalid_argument")))
+      (knot-list)
+      (goto-char (point-min))
+      (search-forward "ty-01")
+      (let ((mutations 0))
+        (cl-letf (((symbol-function 'knot--after-mutation)
+                   (lambda (&rest _) (setq mutations (1+ mutations)))))
+          (knot-test--with-prompts (:title "")
+            (should (string-match-p
+                     "invalid_argument message"
+                     (cadr (should-error (knot-defer-toggle)
+                                         :type 'user-error))))))
+        (should (= 0 mutations))))))
+
+(ert-deftest knot-test-deferred-status-face ()
+  (let ((knot-test--deferral t))
+    (knot-test--in-project nil
+      (should (eq 'knot-status-deferred
+                  (get-text-property 0 'face (knot-format-status "deferred"))))
+      (should (eq 'knot-status-open
+                  (get-text-property 0 'face (knot-format-status "open")))))))
+
+(ert-deftest knot-test-defer-bindings ()
+  (dolist (map (list knot-list-mode-map knot-show-mode-map))
+    (should (eq #'knot-defer-toggle (keymap-lookup map "z"))))
+  (dolist (map '(knot-list-mode-map knot-show-mode-map))
+    (should (member "z" (alist-get map knot-evil--stock-keys)))
+    (should (eq 'knot-defer-toggle
+                (alist-get "z" (alist-get map knot-evil--bindings)
+                           nil nil #'equal)))))
 
 (provide 'knot-test)
 ;;; knot-test.el ends here
