@@ -1069,9 +1069,12 @@
 (defn delete-cmd
   "Remove the on-disk file for the ticket whose id is `(:id opts)` (full
    or partial). Strict-resolves the id (throws `:not-found` /
-   `:ambiguous` ex-info on failure). Without `:cascade?`, refuses
-   (throws `:has-incoming-refs`) when any other ticket — live or
-   archived — names this id in `:parent`, `:deps`, or `:links`, or when
+   `:ambiguous` ex-info on failure). Throws as `store/ticket-file` does,
+   writing nothing, when the ticket's file is not named for its id or more
+   than one file holds it; a referrer that throws the same way stops a
+   cascade, keeping the referrers already rewritten and the target.
+   Without `:cascade?`, refuses (throws `:has-incoming-refs`) when any
+   other ticket — live or archived — names this id in `:parent`, `:deps`, or `:links`, or when
    the target owns any documents; the ex-data carries `:referrers` and
    `:documents` so the caller can report both. With
    `:cascade?`, rewrites every referrer first to drop the target from
@@ -1099,6 +1102,8 @@
         (resolve-ctx ctx)
         loaded   (store/resolve-id project-root tickets-dir id)
         full-id  (get-in loaded [:frontmatter :id])
+        ;; Located before any referrer is rewritten, so a refusal writes nothing.
+        path     (store/ticket-file project-root tickets-dir full-id)
         all      (store/load-all project-root tickets-dir)
         refs     (incoming-refs all full-id)
         ;; Filter by the `ticket` field: a misfiled document is not this ticket's.
@@ -1154,8 +1159,7 @@
                         "(none)")
                       "; target " full-id " was NOT deleted"))
           (throw e)))
-      (let [path    (store/find-existing-path project-root tickets-dir full-id)
-            deleted (store/delete! path)
+      (let [deleted (store/delete! path)
             ;; Documents go last, after the ticket is already unlinked. The
             ;; reverse order destroys documents beneath a still-live ticket
             ;; if the run is interrupted — unrecoverable AND undetectable,
@@ -1225,13 +1229,15 @@
    (even on no-op edits) and any status-edit triggers archive routing.
    The slug suffix is preserved — `save!` recovers it from the existing
    filename. Returns the saved path, or nil when no ticket matches the
-   id; ambiguous partial ids throw."
+   id; ambiguous partial ids throw. Throws as `store/ticket-file` does,
+   before the editor opens, when the ticket's file is not named for its id
+   or more than one file holds it."
   [ctx {:keys [id editor-fn]}]
   (let [{:keys [project-root tickets-dir terminal-statuses now]}
         (resolve-ctx ctx)]
     (when-let [resolved (resolve-or-nil project-root tickets-dir id)]
       (let [full-id       (get-in resolved [:frontmatter :id])
-            existing-path (store/find-existing-path project-root tickets-dir full-id)]
+            existing-path (store/ticket-file project-root tickets-dir full-id)]
         (editor-fn existing-path)
         (let [reloaded (ticket/parse (slurp existing-path))]
           (store/save! project-root tickets-dir full-id nil reloaded

@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **A `:deferred-status` config key names the deferred status.** New projects get `"deferred"` in the default `:statuses`. A project whose `:statuses` doesn't list it, as every project made by an older `knot init` does, keeps working as before with deferral off; `defer` and `undefer` then refuse and say how to turn it on. `knot info` reports the deferred status, or `off` (`allowed_values.deferred_status`, `null` when off).
 - **`:deferred-status nil` turns deferral off, whatever `:statuses` lists.** A project with a `"deferred"` status of its own, even a terminal one, can set `:deferred-status nil` so that status stays ordinary and the config loads as before.
 - **`knot check` reports a ticket file that is not named for its id** as `filename_id_mismatch` (error): the file is not named `<id>--<slug>.md` or `<id>.md` for the id in its frontmatter, usually after a hand rename. Rename the file to match its id.
+- **`knot check` reports a ticket id held by more than one file** as `duplicate_id` (error), live and archive alike, naming every path. Writes no longer create or pick between such files (`update` on a hand-renamed ticket used to write a second one): a write to a ticket whose file is not named for its id, or whose id more than one file holds, refuses with the path to rename or the paths to reconcile. A copy under a name for a different id does not block writes; only `knot check` finds it. `show` names a duplicated id once in its ambiguous-id message.
 
 ### Changed
 

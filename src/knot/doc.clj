@@ -10,7 +10,7 @@
   "The segment distinguishing a document id from a ticket id. It follows the
    owning ticket id, as in `kp-01m2s4ecygyc-d7f3k`. The marker plus the random
    tail keeps the filename's leading segment unique, which the store's
-   straggler sweep depends on."
+   lookup by that segment depends on."
   "d")
 
 (def ^:private suffix-chars
@@ -44,8 +44,8 @@
 (defn filename
   "`<document-id>--<slug>.md`. The document's OWN id leads, never the owning
    ticket: an owner is not unique across a ticket's documents, and a
-   non-unique key in that position makes the store's sweep operate on a set
-   that is several records' files rather than one."
+   non-unique key in that position makes the store's lookup by leading
+   segment find several records' files rather than one."
   [id title]
   (str id "--" (ticket/derive-slug title) ".md"))
 

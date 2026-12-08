@@ -226,45 +226,76 @@
                                 (mk-ticket "kno-01" "closed") save-opts)]
           (is (str/ends-with? path "kno-01--new-slug.md"))
           (is (not (fs/exists? stale-live))
-              "old-slug stale file should be removed even when new slug differs")))))
+              "old-slug stale file should be removed even when new slug differs"))))))
 
-  (testing "self-heal sweeps stale duplicates across both live and archive"
-    (with-tmp tmp
-      ;; Plant duplicates in BOTH locations (via hand-edit or process race).
-      (fs/create-dirs (fs/path tmp ".tickets" "archive"))
-      (let [stale-live    (str (fs/path tmp ".tickets" "kno-01--t.md"))
-            stale-archive (str (fs/path tmp ".tickets" "archive" "kno-01--t.md"))
-            rendered      (ticket/render
-                           {:frontmatter {:id "kno-01" :status "closed"} :body ""})]
-        (spit stale-live    rendered)
-        (spit stale-archive rendered)
-        ;; Save into archive (terminal). Both stale copies must be cleaned up:
-        ;; the live one (different location), and the archive one only if
-        ;; it isn't itself the target. Here the archive one IS the target, so
-        ;; only the live stale should be removed.
-        (let [path (store/save! tmp ".tickets" "kno-01" "t"
-                                (mk-ticket "kno-01" "closed") save-opts)]
-          (is (= path stale-archive))
-          (is (fs/exists? path))
-          (is (not (fs/exists? stale-live))
-              "stale live duplicate must be removed even when target is in archive")))))
+(defn- dir-snapshot
+  "Every `.md` file under `dir`, mapped to its contents."
+  [dir]
+  (into {} (map (fn [p] [(str p) (slurp (str p))]))
+        (fs/glob dir "**.md")))
 
-  (testing "self-heal removes stale archive copy when target is in live"
-    (with-tmp tmp
-      (fs/create-dirs (fs/path tmp ".tickets" "archive"))
-      (let [stale-live    (str (fs/path tmp ".tickets" "kno-01--t.md"))
-            stale-archive (str (fs/path tmp ".tickets" "archive" "kno-01--t.md"))
-            rendered      (ticket/render
-                           {:frontmatter {:id "kno-01" :status "open"} :body ""})]
-        (spit stale-live    rendered)
-        (spit stale-archive rendered)
-        ;; Save to live (non-terminal). Stale archive must be removed.
-        (let [path (store/save! tmp ".tickets" "kno-01" "t"
-                                (mk-ticket "kno-01" "open") save-opts)]
-          (is (= path stale-live))
-          (is (fs/exists? path))
-          (is (not (fs/exists? stale-archive))
-              "stale archive duplicate must be removed when saving to live"))))))
+(deftest resolve-id-names-a-duplicate-id-once-test
+  (with-tmp tmp
+    (fs/create-dirs (fs/path tmp ".tickets"))
+    (doseq [f ["kno-01abc0000001--a.md" "kno-01abc0000001--a-copy.md"]]
+      (spit (str (fs/path tmp ".tickets" f))
+            (ticket/render {:frontmatter {:id "kno-01abc0000001" :status "open"} :body ""})))
+    (let [e (try (store/resolve-id tmp ".tickets" "01abc") nil
+                 (catch clojure.lang.ExceptionInfo e e))]
+      (is (= :ambiguous (:kind (ex-data e))))
+      (is (= ["kno-01abc0000001"] (:candidates (ex-data e))))
+      (is (= "ambiguous id 01abc: kno-01abc0000001 (2 files hold kno-01abc0000001; knot check lists them)"
+             (ex-message e))))))
+
+(deftest save-refuses-unlocatable-ticket-test
+  (let [plant (fn [tmp rel id status]
+                (let [p (str (apply fs/path tmp ".tickets" rel))]
+                  (fs/create-dirs (fs/parent p))
+                  (spit p (ticket/render {:frontmatter {:id id :status status} :body ""}))
+                  p))
+        refused (fn [tmp kind]
+                  (let [before (dir-snapshot (fs/path tmp ".tickets"))
+                        e      (try (store/save! tmp ".tickets" "kno-01" nil
+                                                 (mk-ticket "kno-01" "open" "new") save-opts)
+                                    nil
+                                    (catch clojure.lang.ExceptionInfo e e))]
+                    (is (= kind (:kind (ex-data e))))
+                    (is (= before (dir-snapshot (fs/path tmp ".tickets")))
+                        "a refused save changes no file")
+                    e))]
+    (testing "the one file holding the id is not named for it: refused, naming the file and the rename"
+      (with-tmp tmp
+        (let [p (plant tmp ["alpha.md"] "kno-01" "open")
+              e (refused tmp :misnamed-ticket-file)]
+          (is (= p (:path (ex-data e))))
+          (is (str/includes? (ex-message e) p))
+          (is (str/includes? (ex-message e) "kno-01--<slug>.md")))))
+
+    (testing "two files named for the id: refused, naming both"
+      (with-tmp tmp
+        (let [a (plant tmp ["kno-01--t.md"] "kno-01" "open")
+              b (plant tmp ["kno-01--t-copy.md"] "kno-01" "open")
+              e (refused tmp :duplicate-id)]
+          (is (= #{a b} (set (:paths (ex-data e))))))))
+
+    (testing "a live and an archive copy: refused"
+      (with-tmp tmp
+        (plant tmp ["kno-01--t.md"] "kno-01" "open")
+        (plant tmp ["archive" "kno-01--t.md"] "kno-01" "closed")
+        (refused tmp :duplicate-id)))
+
+    (testing "a file named for the id plus a misnamed one holding it: refused"
+      (with-tmp tmp
+        (plant tmp ["kno-01.md"] "kno-01" "open")
+        (plant tmp ["alpha.md"] "kno-01" "open")
+        (refused tmp :duplicate-id)))
+
+    (testing "a misnamed file holding another id does not block the write"
+      (with-tmp tmp
+        (plant tmp ["kno-01--t.md"] "kno-01" "open")
+        (plant tmp ["beta.md"] "kno-02" "open")
+        (is (= (str (fs/path tmp ".tickets" "kno-01--t.md"))
+               (store/save! tmp ".tickets" "kno-01" nil (mk-ticket "kno-01" "open") save-opts)))))))
 
 ;; --- Crash-mid-operation atomicity (kno-01kqgqafcxvv) ---
 ;;

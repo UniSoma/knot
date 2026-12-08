@@ -1127,3 +1127,32 @@
     (testing "a ticket with no id is left to missing_required_field"
       (is (= [] (issues-of (run-with [(assoc-in (at "x" "notes.md") [:frontmatter :id] nil)])
                            :filename_id_mismatch))))))
+
+(deftest duplicate-id-test
+  (testing "every file holding one ticket id, live or archive, is named in one error"
+    (let [a      (assoc (ticket "kno-01abc0000001" "open" [] :title "T")
+                        :path "/tmp/fake/kno-01abc0000001--t.md")
+          b      (assoc (ticket "kno-01abc0000001" "open" [] :title "T")
+                        :path "/tmp/fake/alpha.md")
+          c      (assoc (archived-ticket "kno-01abc0000001" "closed" [] :title "T")
+                        :path "/tmp/fake/archive/kno-01abc0000001--t.md")
+          [issue :as issues] (issues-of (run-with [a b c]) :duplicate_id)]
+      (is (= 1 (count issues)))
+      (is (= :error (:severity issue)))
+      (is (= ["kno-01abc0000001"] (:ids issue)))
+      (is (= (str "ticket id kno-01abc0000001 is held by 3 files: "
+                  "/tmp/fake/alpha.md, /tmp/fake/archive/kno-01abc0000001--t.md, "
+                  "/tmp/fake/kno-01abc0000001--t.md")
+             (:message issue)))))
+
+  (testing "an ids filter does not hide a duplicate"
+    (let [a (ticket "kno-01abc0000001" "open" [] :title "T")
+          b (assoc a :path "/tmp/fake/copy.md")]
+      (is (= 1 (count (issues-of (check/run {:tickets [a b] :config default-config
+                                             :ids-filter #{"kno-01zzz0000009"}})
+                                 :duplicate_id))))))
+
+  (testing "tickets with distinct ids, or no id, are not duplicates"
+    (is (= [] (issues-of (run-with [(ticket "a" "open" []) (ticket "b" "open" [])
+                                    (ticket nil "open" []) (ticket nil "open" [])])
+                         :duplicate_id)))))

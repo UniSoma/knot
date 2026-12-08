@@ -38,29 +38,77 @@
 (defn- terminal? [terminal-statuses status]
   (contains? (or terminal-statuses #{}) status))
 
-(defn- find-by-id-glob-all
-  "Return every path matching `<id>.md` or `<id>--*.md` under `dir`."
-  [dir id]
-  (when (fs/directory? dir)
-    (let [bare    (fs/path dir (str id ".md"))
-          slugged (fs/glob dir (str id "--*.md"))]
-      (concat (when (fs/exists? bare) [(str bare)])
-              (map str slugged)))))
+(defn- parse-file
+  "Parse the ticket file at `path`."
+  [path]
+  (ticket/parse (slurp (str path))))
 
-(defn- find-all-paths
-  "Return every on-disk path for `id` across both live and archive
-   directories. Live entries come first."
-  [project-root tickets-dir id]
-  (concat
-   (find-by-id-glob-all (fs/path project-root tickets-dir) id)
-   (find-by-id-glob-all (fs/path project-root tickets-dir archive-subdir) id)))
+(defn- ticket-files
+  "Every ticket file across the live tickets directory and its `archive/`
+   subdirectory, sorted by filename: the non-hidden `*.md` entries, less
+   any document misfiled there, which is not a ticket. Lists each
+   directory rather than globbing it, because `resolve-id` pays for this
+   listing on every call."
+  [project-root tickets-dir]
+  (let [live    (fs/path project-root tickets-dir)
+        archive (fs/path project-root tickets-dir archive-subdir)]
+    (->> (concat (when (fs/directory? live)    (fs/list-dir live))
+                 (when (fs/directory? archive) (fs/list-dir archive)))
+         (keep (fn [p]
+                 (let [n (str (fs/file-name p))]
+                   (when (and (str/ends-with? n ".md")
+                              (not (str/starts-with? n "."))
+                              (not (doc/id-of n)))
+                     [n p]))))
+         (sort-by first)
+         (mapv second))))
 
-(defn find-existing-path
-  "Locate the on-disk file for `id` across both live and archive directories.
-   Returns the path string of the first match (live wins), or nil when no
-   matching file exists."
+(defn filename-id
+  "The `<id>` part of a ticket filename, `<id>--<slug>.md` or `<id>.md`,
+   or nil for a name of neither form. The part need not be shaped like a
+   knot id: a hand-renamed `notes.md` gives `notes`."
+  [fname]
+  (second (re-matches #"(.+?)(?:--.+)?\.md" (str fname))))
+
+(defn- holding-paths
+  "Every ticket file holding `id`, as path strings: the files named for it,
+   and each file not named for an id-shaped id whose frontmatter id is
+   `id`. Only those last files are parsed. When none of these holds `id`,
+   every file is parsed, which finds a ticket renamed to another id's name.
+   A copy under another id's name is missed when a file the first rule
+   finds also holds `id`.
+   A file that does not parse holds nothing here."
   [project-root tickets-dir id]
-  (first (find-all-paths project-root tickets-dir id)))
+  (let [files  (ticket-files project-root tickets-dir)
+        holds? (fn [p] (= id (try (get-in (parse-file p) [:frontmatter :id])
+                                  (catch Exception _ nil))))
+        found  (filter (fn [p]
+                         (let [fid (filename-id (fs/file-name p))]
+                           (or (= fid id)
+                               (and (not (ticket/id-shaped? fid)) (holds? p)))))
+                       files)]
+    (mapv str (if (seq found) found (filter holds? files)))))
+
+(defn ticket-file
+  "The one file holding ticket `id`, live or archive, or nil when no file
+   holds it. Throws `ex-info` with `:kind :misnamed-ticket-file` and
+   `:path` when that file is not named for `id`, and with
+   `:kind :duplicate-id` and `:paths` when more than one file holds it.
+   Every ticket write locates its file here, so no write creates a second
+   file for an id."
+  [project-root tickets-dir id]
+  (let [paths (holding-paths project-root tickets-dir id)]
+    (case (count paths)
+      0 nil
+      1 (let [p (first paths)]
+          (if (= id (filename-id (fs/file-name p)))
+            p
+            (throw (ex-info (str "ticket " id " is in " p ", which is not named for its id; "
+                                 "rename it to " id "--<slug>.md")
+                            {:kind :misnamed-ticket-file :id id :path p}))))
+      (throw (ex-info (str "ticket " id " is held by " (count paths) " files: "
+                           (str/join ", " paths) "; keep one and remove the others")
+                      {:kind :duplicate-id :id id :paths paths})))))
 
 (defn- assoc-ordered
   "Like `assoc`, but inserts the key at the end of an ordered map when
@@ -164,8 +212,11 @@
        the prior status was not (or was a different terminal); cleared
        when the new status is non-terminal.
      - Files of terminal-status tickets live under `<tickets-dir>/archive/`;
-       non-terminal under `<tickets-dir>/`. Any pre-existing file at the
-       wrong location is removed (file-location self-healing).
+       non-terminal under `<tickets-dir>/`. A file found at the wrong
+       location is moved (file-location self-healing).
+   The file is located by `ticket-file`, so a save refuses, writing
+   nothing, when the file holding `id` is not named for it or when more
+   than one file holds it.
    When `slug` is nil, the slug is recovered from the existing on-disk
    filename — keeping the slug stable across status transitions without
    the caller having to track it.
@@ -178,18 +229,17 @@
    source path, then a single `rename(2)` moves the source into the
    target — the source's removal piggybacks on the rename's atomicity.
    For same-path saves (no transition) the content is replaced in place
-   via temp-and-rename. A trailing sweep removes any stragglers from
-   prior crashes or hand-edits.
+   via temp-and-rename.
 
    Returns the written path. `opts` is `{:now <iso-string?> :terminal-statuses <set?>}`."
   [project-root tickets-dir id slug ticket {:keys [now terminal-statuses]}]
   (let [now*           (or now (now-iso))
         new-st         (get-in ticket [:frontmatter :status])
-        existing-paths (find-all-paths project-root tickets-dir id)
-        prior-st       (when-let [p (first existing-paths)]
-                         (get-in (ticket/parse (slurp p)) [:frontmatter :status]))
+        existing       (ticket-file project-root tickets-dir id)
+        prior-st       (when existing
+                         (get-in (ticket/parse (slurp existing)) [:frontmatter :status]))
         slug*          (or slug
-                           (slug-of-filename (some-> (first existing-paths) fs/file-name))
+                           (slug-of-filename (some-> existing fs/file-name))
                            "")
         target         (if (terminal? terminal-statuses new-st)
                          (archive-path project-root tickets-dir id slug*)
@@ -197,19 +247,15 @@
         fm*            (stamp-timestamps (:frontmatter ticket) new-st prior-st now* terminal-statuses)
         ticket*        (assoc ticket :frontmatter fm*)
         rendered-bytes (.getBytes ^String (ticket/render ticket*) StandardCharsets/UTF_8)
-        target-path    ^Path (fs/path target)
-        ;; Pick a primary source: prefer one already at `target` (no
-        ;; cross-directory move needed); else the first existing path.
-        primary-source (or (first (filter #(= % target) existing-paths))
-                           (first existing-paths))]
+        target-path    ^Path (fs/path target)]
     (fs/create-dirs (.getParent target-path))
     (cond
       ;; Fresh ticket — atomic write straight to target.
-      (nil? primary-source)
+      (nil? existing)
       (atomic-write! target-path rendered-bytes)
 
       ;; Same-location save — replace contents in place via temp-and-rename.
-      (= primary-source target)
+      (= existing target)
       (atomic-write! target-path rendered-bytes)
 
       ;; Cross-directory transition (close or reopen). Stage the new
@@ -217,16 +263,9 @@
       ;; rename source → target as a single fs op. At every observable
       ;; moment the file lives in exactly one location.
       :else
-      (let [source-path ^Path (fs/path primary-source)]
+      (let [source-path ^Path (fs/path existing)]
         (atomic-write! source-path rendered-bytes)
         (atomic-move! source-path target-path)))
-    ;; Sweep any remaining stragglers (legacy hand-edits, pre-fix crashes).
-    ;; The primary source is already gone via the rename above, so this
-    ;; loop only matters when `existing-paths` had more than one entry.
-    (doseq [p existing-paths
-            :when (and (not= p target)
-                       (not= p primary-source))]
-      (fs/delete-if-exists p))
     target))
 
 (def ^:private create-new-options
@@ -275,7 +314,8 @@
    path*. Cross-process races where two processes mint the same id but
    build different slugs (different titles) produce two on-disk files
    with the same id; `resolve-id` will then surface the duplicate as
-   ambiguous. Same property as `save!`; not regressed by this fn.
+   ambiguous, `save!` refuses to write that id, and `knot check` reports
+   it as `duplicate_id`.
 
    Returns the written path on success. `opts` is
    `{:now <iso-string?> :terminal-statuses <set?> :max-retries <int?>}`."
@@ -308,13 +348,12 @@
             result))))))
 
 (defn load-one
-  "Load and parse the ticket whose filename starts with `<id>` from either
-   the live tickets directory or the archive subdirectory. Returns the
-   parsed `{:frontmatter ... :body ...}` map, or nil when no matching file
-   exists in either location."
+  "Load and parse ticket `id` from the one file `ticket-file` locates,
+   live or archive. Returns the parsed `{:frontmatter ... :body ...}` map,
+   or nil when no file holds it; throws as `ticket-file` does when that
+   file is not named for `id` or more than one file holds it."
   [project-root tickets-dir id]
-  (when-let [path (find-existing-path project-root tickets-dir id)]
-    (ticket/parse (slurp path))))
+  (some-> (ticket-file project-root tickets-dir id) parse-file))
 
 (defn map-in-parallel
   "Apply `f` to every item of `xs` in parallel chunks and return the
@@ -329,38 +368,6 @@
       (into [] cat (pmap #(mapv f %) (partition-all size xs)))
       (catch java.util.concurrent.ExecutionException e
         (throw (or (ex-cause e) e))))))
-
-(defn- parse-file
-  "Parse the ticket file at `path`."
-  [path]
-  (ticket/parse (slurp (str path))))
-
-(defn- ticket-files
-  "Every ticket file across the live tickets directory and its `archive/`
-   subdirectory, sorted by filename: the non-hidden `*.md` entries, less
-   any document misfiled there, which is not a ticket. Lists each
-   directory rather than globbing it, because `resolve-id` pays for this
-   listing on every call."
-  [project-root tickets-dir]
-  (let [live    (fs/path project-root tickets-dir)
-        archive (fs/path project-root tickets-dir archive-subdir)]
-    (->> (concat (when (fs/directory? live)    (fs/list-dir live))
-                 (when (fs/directory? archive) (fs/list-dir archive)))
-         (keep (fn [p]
-                 (let [n (str (fs/file-name p))]
-                   (when (and (str/ends-with? n ".md")
-                              (not (str/starts-with? n "."))
-                              (not (doc/id-of n)))
-                     [n p]))))
-         (sort-by first)
-         (mapv second))))
-
-(defn filename-id
-  "The `<id>` part of a ticket filename, `<id>--<slug>.md` or `<id>.md`,
-   or nil for a name of neither form. The part need not be shaped like a
-   knot id: a hand-renamed `notes.md` gives `notes`."
-  [fname]
-  (second (re-matches #"(.+?)(?:--.+)?\.md" (str fname))))
 
 (defn load-all
   "Load and parse every ticket file across both the live tickets directory
@@ -397,12 +404,20 @@
 
 (defn- ambiguous!
   "Throw an `ex-info` reporting `input` matched multiple `tickets`. The
-   message lists every candidate id so the caller can pick a longer prefix."
+   message lists each candidate id once so the caller can pick a longer
+   prefix, and says when several files hold one id, which no prefix fixes."
   [input tickets]
-  (let [ids (mapv #(get-in % [:frontmatter :id]) tickets)]
+  (let [ids  (mapv #(get-in % [:frontmatter :id]) tickets)
+        uniq (vec (distinct ids))
+        held (for [id uniq
+                   :let [n (count (filter #{id} ids))]
+                   :when (< 1 n)]
+               (str n " files hold " id))]
     (throw (ex-info (str "ambiguous id " input ": "
-                         (str/join ", " ids))
-                    {:kind :ambiguous :input input :candidates ids}))))
+                         (str/join ", " uniq)
+                         (when (seq held)
+                           (str " (" (str/join ", " held) "; knot check lists them)")))
+                    {:kind :ambiguous :input input :candidates uniq}))))
 
 (defn- not-found!
   "Throw an `ex-info` reporting that no ticket matched `input`. The message
@@ -504,9 +519,10 @@
 
 ;; A document is a markdown file with YAML frontmatter, exactly as a ticket
 ;; is, filed under `<tickets-dir>/docs/<owning-ticket-id>/`. The owner is a
-;; directory, not a filename segment, because `save!`'s straggler sweep is
-;; correct only while the leading globbed segment uniquely identifies one
-;; record's files — an owner is not unique across a ticket's documents.
+;; directory, not a filename segment, because the store finds a record's file
+;; by its leading segment, which is correct only while that segment uniquely
+;; identifies one record's files. An owner is not unique across a ticket's
+;; documents.
 ;;
 ;; Nothing here is visible to the ticket corpus: `load-all` globs `*.md`
 ;; non-recursively over the tickets directory and over `archive/`, so a
@@ -644,9 +660,9 @@
 (defn- find-doc-path-anywhere
   "Any on-disk path carrying document `id`, under ANY owner directory. The
    document corpus is the whole `docs/` tree, so uniqueness has to be checked
-   across it — mirroring `find-all-paths`, which spans live AND archive for
-   tickets. A check scoped to one owner directory cannot see a same-id
-   collision filed under a different owning ticket."
+   across it, as `ticket-file` spans live AND archive for tickets. A check
+   scoped to one owner directory cannot see a same-id collision filed under
+   a different owning ticket."
   [docs-root id]
   (let [root (fs/path docs-root)]
     (when (fs/directory? root)

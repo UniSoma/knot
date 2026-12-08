@@ -4931,3 +4931,111 @@
           (is (= [] (get-in (json/parse-string
                              (:out (run-knot tmp "show" tid "--json")) true)
                             [:data :documents]))))))))
+
+;; Repro 1 and Repro 2 are the reproductions on kno-01m9bgwbqg5c.
+(deftest writes-refuse-an-unlocatable-ticket-test
+  (let [init!   (fn [tmp] (run-knot tmp "init" "--prefix" "kno"))
+        create! (fn [tmp title] (-> (run-knot tmp "create" title "--json")
+                                    :out (json/parse-string true) :data :id))
+        files   (fn [tmp] (into {} (map (fn [p] [(str (fs/file-name p)) (slurp (str p))]))
+                                (fs/glob (fs/path tmp ".tickets") "**.md")))]
+    (testing "Repro 1: update on a hand-renamed ticket refuses, names the file and the rename, and writes no file"
+      (with-tmp tmp
+        (init! tmp)
+        (let [id     (create! tmp "Alpha")
+              _      (create! tmp "Beta")
+              alpha  (str (fs/path tmp ".tickets" "alpha.md"))
+              _      (fs/move (str (fs/path tmp ".tickets" (str id "--alpha.md"))) alpha)
+              before (files tmp)
+              {:keys [exit err]} (run-knot tmp "update" (subs id 4 14) "--add-tag" "hot")]
+          (is (= 1 exit))
+          (is (str/includes? err alpha))
+          (is (str/includes? err (str id "--<slug>.md")))
+          (is (= before (files tmp)))
+          (testing "and under --json it is an error envelope"
+            (let [{:keys [exit out]} (run-knot tmp "start" id "--json")]
+              (is (= 1 exit))
+              (is (false? (:ok (json/parse-string out true))))
+              (is (= before (files tmp)))))
+          (testing "delete refuses the same way"
+            (let [{:keys [exit err]} (run-knot tmp "delete" id)]
+              (is (= 1 exit))
+              (is (str/includes? err alpha))
+              (is (= before (files tmp))))))))
+
+    (testing "Repro 2: a copy under a knot-shaped name: check reports it, writes refuse, show names the id once"
+      (with-tmp tmp
+        (init! tmp)
+        (let [id   (create! tmp "Gamma")
+              orig (str (fs/path tmp ".tickets" (str id "--gamma.md")))
+              copy (str (fs/path tmp ".tickets" (str id "--gamma-copy.md")))
+              _    (fs/copy orig copy)
+              before (files tmp)
+              chk  (run-knot tmp "check" "--json")
+              [issue] (get-in (json/parse-string (:out chk) true) [:data :issues])]
+          (is (= 1 (:exit chk)))
+          (is (= "duplicate_id" (:code issue)))
+          (is (str/includes? (:message issue) orig))
+          (is (str/includes? (:message issue) copy))
+          (is (= 1 (:exit (run-knot tmp "update" id "--add-tag" "hot"))))
+          (is (= 1 (:exit (run-knot tmp "add-note" id "x"))))
+          (is (= before (files tmp)))
+          (let [{:keys [exit err]} (run-knot tmp "show" (subs id 4 14))]
+            (is (= 1 exit))
+            (is (= (str "knot: ambiguous id " (subs id 4 14) ": " id
+                        " (2 files hold " id "; knot check lists them)")
+                   (str/trim err)))))))
+
+    (testing "a ticket renamed to another id's name: update and delete refuse and write nothing"
+      (with-tmp tmp
+        (init! tmp)
+        (let [id     (create! tmp "Alpha")
+              other  (str (fs/path tmp ".tickets" "kno-01zzzzzzzzzz--alpha.md"))
+              _      (fs/move (str (fs/path tmp ".tickets" (str id "--alpha.md"))) other)
+              before (files tmp)]
+          (doseq [args [["update" id "--add-tag" "hot"] ["delete" id]]]
+            (let [{:keys [exit err]} (apply run-knot tmp args)]
+              (is (= 1 exit) (str args))
+              (is (str/includes? err other) (str args " err=" err))
+              (is (= before (files tmp)) (str args)))))))
+
+    (testing "unlink refuses when its second ticket is misnamed, and writes neither"
+      (with-tmp tmp
+        (init! tmp)
+        (let [a      (create! tmp "Alpha")
+              b      (create! tmp "Beta")
+              _      (run-knot tmp "link" a b)
+              _      (fs/move (str (fs/path tmp ".tickets" (str a "--alpha.md")))
+                              (str (fs/path tmp ".tickets" "alpha.md")))
+              before (files tmp)]
+          (is (= 1 (:exit (run-knot tmp "unlink" b a))))
+          (is (= before (files tmp))))))
+
+    (testing "delete --cascade stops at a misnamed referrer and keeps the target"
+      (with-tmp tmp
+        (init! tmp)
+        (let [t   (create! tmp "Target")
+              r   (create! tmp "Ref")
+              _   (run-knot tmp "link" r t)
+              _   (fs/move (str (fs/path tmp ".tickets" (str r "--ref.md")))
+                           (str (fs/path tmp ".tickets" "kno-01zzzzzzzzzz--ref.md")))
+              {:keys [exit]} (run-knot tmp "delete" t "--cascade")]
+          (is (= 1 exit))
+          (is (fs/exists? (fs/path tmp ".tickets" (str t "--target.md"))))
+          (is (not (fs/exists? (fs/path tmp ".tickets" (str r ".md"))))
+              "no stray file is written for the referrer"))))
+
+    (testing "a renamed file plus <id>.md, the state Repro 1 used to leave, is reported and refused"
+      (with-tmp tmp
+        (init! tmp)
+        (let [id   (create! tmp "Alpha")
+              orig (str (fs/path tmp ".tickets" (str id "--alpha.md")))
+              _    (fs/copy orig (str (fs/path tmp ".tickets" "alpha.md")))
+              _    (fs/move orig (str (fs/path tmp ".tickets" (str id ".md"))))
+              before (files tmp)
+              codes (->> (run-knot tmp "check" "--json") :out
+                         (#(json/parse-string % true)) :data :issues (map :code) set)]
+          (is (contains? codes "duplicate_id"))
+          (is (contains? codes "filename_id_mismatch"))
+          (is (= 1 (:exit (run-knot tmp "update" id "--add-tag" "hot"))))
+          (is (= before (files tmp))))))))

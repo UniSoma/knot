@@ -2931,7 +2931,7 @@ Restart the daemon.
             b-id (id-of-created b "beta")
             _    (cli/link-cmd (ctx tmp) {:ids [a-id b-id]})
             ;; Delete b's file so only a survives
-            b-path (store/find-existing-path tmp ".tickets" b-id)
+            b-path (store/ticket-file tmp ".tickets" b-id)
             _      (fs/delete b-path)
             out    (cli/unlink-cmd (ctx tmp) {:from a-id :to b-id :json? true})
             parsed (cheshire/parse-string out true)]
@@ -2960,7 +2960,7 @@ Restart the daemon.
       (let [path     (cli/create-cmd (ctx tmp) {:title "Old"})
             id       (id-of-created path "old")
             _        (cli/close-cmd (ctx tmp) {:id id :summary "shipped"})
-            archived (store/find-existing-path tmp ".tickets" id)
+            archived (store/ticket-file tmp ".tickets" id)
             out      (cli/delete-cmd (ctx tmp) {:id id})]
         (is (str/includes? archived "archive")
             "precondition: closed ticket lives under .tickets/archive/")
@@ -3031,7 +3031,7 @@ Restart the daemon.
             _           (cli/dep-cmd (ctx tmp) {:from ref-id :to target-id})
             ;; Close the referrer so its file moves to .tickets/archive/
             _           (cli/close-cmd (ctx tmp) {:id ref-id :summary "done"})
-            archived    (store/find-existing-path tmp ".tickets" ref-id)]
+            archived    (store/ticket-file tmp ".tickets" ref-id)]
         (is (str/includes? archived "archive")
             "precondition: referrer is now archived")
         (try
@@ -3140,7 +3140,7 @@ Restart the daemon.
             ref-id       (id-of-created ref-path "referrer")
             _            (cli/dep-cmd (ctx tmp) {:from ref-id :to target-id})
             _            (cli/close-cmd (ctx tmp) {:id ref-id :summary "done"})
-            archived     (store/find-existing-path tmp ".tickets" ref-id)
+            archived     (store/ticket-file tmp ".tickets" ref-id)
             updated-pre  (get-in (store/load-one tmp ".tickets" ref-id)
                                  [:frontmatter :updated])
             ;; Delete the target using a context whose :now is later than
@@ -3159,7 +3159,7 @@ Restart the daemon.
               ":updated is bumped on the archived referrer")
           (is (= "2026-04-29T11:00:00Z" updated-post)
               ":updated reflects the cascade's now")
-          (is (str/includes? (store/find-existing-path tmp ".tickets" ref-id)
+          (is (str/includes? (store/ticket-file tmp ".tickets" ref-id)
                              "archive")
               "rewritten referrer stays under archive/ (status untouched)"))))))
 
@@ -4570,6 +4570,20 @@ Restart the daemon.
           "json? does not change the not-found contract; the handler emits the envelope"))))
 
 (deftest edit-cmd-test
+  (testing "a hand-renamed ticket is refused before the editor opens"
+    (with-tmp tmp
+      (let [created (cli/create-cmd (ctx tmp) {:title "T"})
+            id      (id-of-created created "t")
+            renamed (str (fs/path tmp ".tickets" "renamed.md"))
+            _       (fs/move created renamed)
+            opened  (atom false)
+            e       (try (cli/edit-cmd (ctx tmp) {:id id :editor-fn (fn [_] (reset! opened true))})
+                         nil
+                         (catch clojure.lang.ExceptionInfo e e))]
+        (is (= :misnamed-ticket-file (:kind (ex-data e))))
+        (is (false? @opened))
+        (is (= [renamed] (mapv str (fs/glob (fs/path tmp ".tickets") "*.md")))))))
+
   (testing "invokes the editor-fn with the ticket file path"
     (with-tmp tmp
       (let [created (cli/create-cmd (ctx tmp) {:title "T"})
@@ -6718,7 +6732,7 @@ Restart the daemon.
         (is (= :has-incoming-refs (:kind data)))
         (is (= [(doc-id p)] (:documents data)))
         (is (fs/exists? p) "nothing is removed by a refused delete")
-        (is (some? (store/find-existing-path tmp ".tickets" owner))))))
+        (is (some? (store/ticket-file tmp ".tickets" owner))))))
 
   (testing "the refusal message names the documents, and its verb agrees"
     ;; Nothing pinned this sentence before, which is how `1 X prevent` shipped.
@@ -6748,7 +6762,7 @@ Restart the daemon.
     (with-tmp tmp
       (let [owner (mk-owner! tmp "Owner")
             r     (cli/delete-cmd (ctx tmp) {:id owner})]
-        (is (nil? (store/find-existing-path tmp ".tickets" owner)))
+        (is (nil? (store/ticket-file tmp ".tickets" owner)))
         (is (= [] (:documents r)))))))
 
 (deftest cascade-removes-documents-after-the-ticket-test
@@ -6767,7 +6781,7 @@ Restart the daemon.
             (is false "delete-cmd should re-throw on document removal failure"))
           (catch clojure.lang.ExceptionInfo e
             (is (= ::simulated (:kind (ex-data e))))))
-        (is (nil? (store/find-existing-path tmp ".tickets" owner))
+        (is (nil? (store/ticket-file tmp ".tickets" owner))
             "the ticket is already gone — documents are removed last")
         (is (= 1 @calls)
             "the document-removal path was entered exactly once, so ::simulated came from there")
@@ -6788,7 +6802,7 @@ Restart the daemon.
             b     (create-doc tmp owner "B" "spec" "b")
             ids   (sort [(doc-id a) (doc-id b)])
             r     (cli/delete-cmd (ctx tmp) {:id owner :cascade? true})]
-        (is (nil? (store/find-existing-path tmp ".tickets" owner)))
+        (is (nil? (store/ticket-file tmp ".tickets" owner)))
         (is (not (fs/exists? a)))
         (is (not (fs/exists? b)))
         (is (= ids (sort (:documents r))))

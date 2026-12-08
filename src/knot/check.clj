@@ -460,6 +460,23 @@
                                  (str/join ", " (sort (map :path group))))})))
        vec))
 
+(defn- check-duplicate-ids
+  "Whole-corpus: two or more ticket files, live or archive, holding one id.
+   An error because a write either refuses or updates one copy and leaves
+   the other stale."
+  [tickets]
+  (->> tickets
+       (remove #(missing-id? (get-in % [:frontmatter :id])))
+       (group-by #(get-in % [:frontmatter :id]))
+       (keep (fn [[id group]]
+               (when (< 1 (count group))
+                 {:severity :error
+                  :code     :duplicate_id
+                  :ids      [id]
+                  :message  (str "ticket id " id " is held by " (count group) " files: "
+                                 (str/join ", " (sort (map :path group))))})))
+       vec))
+
 (defn- per-document-issues
   "Run every per-document validator against every document, plus the one
    whole-corpus arm. Documents are their own tier: `:ids-filter` narrows the
@@ -749,6 +766,7 @@
                                       tickets*)
                   :ids-filter   ids-filter}
         issues   (concat (cycle-issues tickets*)
+                         (check-duplicate-ids tickets*)
                          (active-status-issues (or config {}))
                          (deferred-status-issues (or config {}))
                          (skill-stale-issues skill (:version input version/version))
