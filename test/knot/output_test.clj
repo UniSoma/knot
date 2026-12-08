@@ -2924,7 +2924,6 @@
       (is (not (str/includes? s "["))
           "info-text never emits ANSI color"))))
 
-
 (deftest prime-skill-stale-notice-test
   (let [notice "The installed `knot` skill is from knot 0.0.1, older than this CLI (0.12.0); run `knot skill install` and commit."]
     (testing "the notice sits on the line under the skill pointer, in both preambles"

@@ -358,7 +358,7 @@
   (cond
     (= :ambiguous (:kind data)) (emit-ambiguous-envelope! e data)
     (= :not-found (:kind data)) (emit-error-envelope! {:code    "not_found"
-                                                      :message (.getMessage e)})
+                                                       :message (.getMessage e)})
     :else                       (emit-error-envelope! {:code    "invalid_argument"
                                                        :message (.getMessage e)})))
 
@@ -1462,7 +1462,6 @@
         (println (str "knot: hint: add :skill-dir \"" dir "\" to .knot.edn"
                       " so later installs default there"))))
     (println-out (cli/skill-install-cmd ctx {:dir dir :json? json?}))))
-
 
 (defn- resolve-cmd-key
   "Look at the first one or two non-flag tokens of `argv` and return the

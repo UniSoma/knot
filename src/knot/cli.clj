@@ -189,7 +189,7 @@
         body     (build-body opts)
         gen-id   #(ticket/generate-id prefix)
         intake   (or (config/first-intake-status statuses active-status terminal-statuses
-                                          deferred-status)
+                                                 deferred-status)
                      "open")
         rel-order (or (:rel-order opts)
                       (concat (for [d (:dep opts)]  [:dep d])
@@ -600,7 +600,7 @@
            required-docs docs-root]}
    ticket source target all-tickets {:keys [force? summary]}]
   (let [intake (config/first-intake-status statuses active-status terminal-statuses
-                                    deferred-status)
+                                           deferred-status)
         into?  (and deferred-status (= target deferred-status)
                     (not= source deferred-status))
         out?   (and deferred-status (= source deferred-status)
@@ -813,7 +813,7 @@
   (let [{:keys [statuses active-status terminal-statuses deferred-status]}
         (resolve-ctx ctx)
         target (or (config/first-intake-status statuses active-status terminal-statuses
-                                        deferred-status)
+                                               deferred-status)
                    "open")]
     (status-cmd ctx (assoc opts :status target))))
 
@@ -881,7 +881,7 @@
         (resolve-ctx ctx)
         _      (require-deferral! resolved "undefer")
         intake (config/first-intake-status statuses active-status terminal-statuses
-                                    deferred-status)
+                                           deferred-status)
         loaded (mapv #(store/resolve-id project-root tickets-dir %) ids)]
     (doseq [t loaded
             :let [{:keys [id status]} (:frontmatter t)]
@@ -1113,11 +1113,11 @@
                              (= 1 (+ (count refs) (count docs))))
                       " prevents deletion of "
                       " prevent deletion of ")]
-      (throw (ex-info (str (str/join " and " clauses) verb full-id)
-                      {:kind      :has-incoming-refs
-                       :id        full-id
-                       :referrers refs
-                       :documents doc-ids}))))
+        (throw (ex-info (str (str/join " and " clauses) verb full-id)
+                        {:kind      :has-incoming-refs
+                         :id        full-id
+                         :referrers refs
+                         :documents doc-ids}))))
     (let [grouped   (->> refs
                          (group-by :id)
                          (sort-by key)
@@ -2181,7 +2181,7 @@
   ;; `info-data` takes a raw ctx, not `resolve-ctx` output, so it derives the
   ;; corpus root itself rather than reading the key `resolve-ctx` adds.
   (let [docs-root* (store/docs-root project-root tickets-dir docs-dir)]
-      {:project {:knot_version   version/version
+    {:project {:knot_version   version/version
                :name           project-name
                :prefix         prefix
                :config_present (boolean config-present?)}

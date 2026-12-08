@@ -2710,7 +2710,6 @@
         (is (zero? exit) (str "external-ref deltas err=" err))
         (is (= ["git:abc"] (vec (get-in parsed [:data :external_refs])))))))
 
-
   (testing "--external-ref with --add-external-ref exits 1 invalid_argument"
     (with-tmp tmp
       (let [{:keys [out]} (run-knot tmp "create" "T")
@@ -4046,7 +4045,7 @@
       (is (some? row))
       (is (str/includes? row "—"))
       (is (not-any? nil? (mapcat :ids (get-in (json/parse-string (:out (run-knot tmp "check" "--json")) true)
-                                            [:data :issues])))))))
+                                              [:data :issues])))))))
 
 (deftest check-refuses-a-valueless-flag-as-an-argument-error-test
   (with-tmp tmp
@@ -4339,8 +4338,8 @@
         (let [path (->> (fs/glob (fs/path tmp ".tickets") "*.md") first str)]
           (spit path (str (slurp path) "\n## Documents\n\nauthored prose\n")))
         (let [{:keys [out]} (run-knot tmp "check" "--json")
-               parsed (json/parse-string out true)
-               codes  (set (map :code (get-in parsed [:data :issues])))]
+              parsed (json/parse-string out true)
+              codes  (set (map :code (get-in parsed [:data :issues])))]
           (is (contains? codes "legacy_documents_section"))
           (is (not (contains? codes "reserved_section"))
               "one heading, one code, one remedy")

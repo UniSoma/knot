@@ -505,8 +505,8 @@
                                    "--json")
             id (get-in (parse-envelope c-out) [:data :id])
             {:keys [exit out err]} (run-knot tmp "update" id
-                                              "--assignee" "agent-1"
-                                              "--if-unassigned" "--json")
+                                             "--assignee" "agent-1"
+                                             "--if-unassigned" "--json")
             envelope (parse-envelope out)]
         (is (= 1 exit) (str "expected exit 1, got " exit "; err=" err))
         (is (str/blank? err))

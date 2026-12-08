@@ -400,9 +400,9 @@
       (is (= 1 (get-in j [:project :deferred_count])))
       (is (str/includes? (cli/prime-cmd pc {}) "deferred: 1"))
       (is (= [b] (mapv :id (get-in (cheshire/parse-string
-                                     (cli/prime-cmd pc {:json? true :status #{"deferred"}})
-                                     true)
-                                    [:data :ready])))))))
+                                    (cli/prime-cmd pc {:json? true :status #{"deferred"}})
+                                    true)
+                                   [:data :ready])))))))
 
 (deftest check-warns-about-deferral-inconsistencies-test
   (with-tmp tmp

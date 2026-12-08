@@ -636,7 +636,7 @@
       (cli/create-cmd (ctx tmp) {:title "Afk task"  :mode "afk"})
       (cli/create-cmd (ctx tmp) {:title "Hitl task" :mode "hitl"})
       (let [out (cli/view-cmd :list (ctx tmp)
-                            {:tty? false :color? false :mode #{"afk"}})]
+                              {:tty? false :color? false :mode #{"afk"}})]
         (is (str/includes? out "Afk task"))
         (is (not (str/includes? out "Hitl task"))))))
 
@@ -645,7 +645,7 @@
       (cli/create-cmd (ctx tmp) {:title "A bug"     :type "bug"})
       (cli/create-cmd (ctx tmp) {:title "A feature" :type "feature"})
       (let [out (cli/view-cmd :list (ctx tmp)
-                            {:tty? false :color? false :type #{"bug"}})]
+                              {:tty? false :color? false :type #{"bug"}})]
         (is (str/includes? out "A bug"))
         (is (not (str/includes? out "A feature"))))))
 
@@ -654,7 +654,7 @@
       (cli/create-cmd (ctx tmp) {:title "For alice" :assignee "alice"})
       (cli/create-cmd (ctx tmp) {:title "For bob"   :assignee "bob"})
       (let [out (cli/view-cmd :list (ctx tmp)
-                            {:tty? false :color? false :assignee #{"alice"}})]
+                              {:tty? false :color? false :assignee #{"alice"}})]
         (is (str/includes? out "For alice"))
         (is (not (str/includes? out "For bob"))))))
 
@@ -663,7 +663,7 @@
       (cli/create-cmd (ctx tmp) {:title "Urgent one" :tags ["urgent"]})
       (cli/create-cmd (ctx tmp) {:title "Other one"  :tags ["calm"]})
       (let [out (cli/view-cmd :list (ctx tmp)
-                            {:tty? false :color? false :tag #{"urgent"}})]
+                              {:tty? false :color? false :tag #{"urgent"}})]
         (is (str/includes? out "Urgent one"))
         (is (not (str/includes? out "Other one"))))))
 
@@ -674,8 +674,8 @@
             _ b
             _ a
             out (cli/view-cmd :list (ctx tmp)
-                            {:tty? false :color? false
-                             :status #{"open"} :mode #{"afk"}})]
+                              {:tty? false :color? false
+                               :status #{"open"} :mode #{"afk"}})]
         (is (str/includes? out "Afk open"))
         (is (not (str/includes? out "Hitl open"))))))
 
@@ -688,7 +688,7 @@
                         second)
             _      (cli/close-cmd (ctx tmp) {:id a-id})
             out    (cli/view-cmd :list (ctx tmp)
-                               {:tty? false :color? false :status #{"closed"}})]
+                                 {:tty? false :color? false :status #{"closed"}})]
         (is (str/includes? out "Will close"))
         (is (not (str/includes? out "Live one")))))))
 
@@ -2232,7 +2232,7 @@
       (cli/create-cmd (ctx tmp) {:title "Afk job"  :mode "afk"})
       (cli/create-cmd (ctx tmp) {:title "Hitl job" :mode "hitl"})
       (let [out (cli/view-cmd :ready (ctx tmp)
-                               {:tty? false :color? false :mode #{"afk"}})]
+                              {:tty? false :color? false :mode #{"afk"}})]
         (is (str/includes? out "Afk job"))
         (is (not (str/includes? out "Hitl job"))))))
 
@@ -2248,8 +2248,8 @@
       (cli/create-cmd (ctx tmp) {:title "Afk two"    :mode "afk"})
       (cli/create-cmd (ctx tmp) {:title "Afk three"  :mode "afk"})
       (let [out (cli/view-cmd :ready (ctx tmp)
-                               {:tty? false :color? false
-                                :mode #{"afk"} :limit 2})
+                              {:tty? false :color? false
+                               :mode #{"afk"} :limit 2})
             afk-hits (count (re-seq #"Afk " out))
             hitl-hits (count (re-seq #"Hitl " out))]
         (is (= 2 afk-hits)
@@ -2263,7 +2263,7 @@
       (cli/create-cmd (ctx tmp) {:title "Job beta"})
       (cli/create-cmd (ctx tmp) {:title "Job gamma"})
       (let [out (cli/view-cmd :ready (ctx tmp)
-                               {:tty? false :color? false :limit 2})
+                              {:tty? false :color? false :limit 2})
             hits (count (re-seq #"Job " out))]
         (is (= 2 hits))))))
 
@@ -6067,7 +6067,7 @@ Restart the daemon.
             b-id (id-of-created b "untagged-member")
             _ (cli/dep-cmd c {:from a-id :to b-id})
             out (cli/view-cmd :list c {:component a-id :tag #{"p0"}
-                               :tty? false :color? false})]
+                                       :tty? false :color? false})]
         (is (str/includes? out "Tagged member"))
         (is (not (str/includes? out "Untagged member"))
             "the tag filter narrows the component set"))))

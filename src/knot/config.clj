@@ -291,8 +291,8 @@
           (warn! (str "knot: ignoring unknown .knot.edn keys: "
                       (str/join ", " (map name unknown)))))
         (let [merged (validate! (with-deferred-status
-                                 (merge (dissoc defs :deferred-status)
-                                        (select-keys raw known-keys))))]
+                                  (merge (dissoc defs :deferred-status)
+                                         (select-keys raw known-keys))))]
           (docs-dir-inside! root (:tickets-dir merged) (:docs-dir merged))
           merged)))))
 
