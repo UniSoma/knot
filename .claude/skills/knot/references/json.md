@@ -269,7 +269,7 @@ Issues are sorted `severity` desc → `code` asc → first id asc → `message` 
 over time are stable. Every entry carries `severity` (`"error"` / `"warning"`), `code`, `ids`, and `message`; the enum
 validators add `field` and `value`. Several codes add `path` (absolute, POSIX-separated — see *Path fields*):
 `terminal_outside_archive`, `frontmatter_parse_error` (which also interpolates it into `message`; read `path`, not
-`message`), `missing_required_field` when the missing field is `id`, `skill_stale`, whose `path` is the `SKILL.md`
+`message`), `missing_required_field` when the missing field is `id`, `filename_id_mismatch`, `skill_stale`, whose `path` is the `SKILL.md`
 and whose `value` is always present: the stamped version, or `null` when the stamp is missing or unreadable, and the
 per-document codes `invalid_doc_type`, `doc_directory_mismatch`, `doc_id_owner_mismatch` and `doc_unknown_ticket`, whose `path` is the document
 file, and `unreachable_documents`, whose `path` is the directory holding them. Treat `path` as optional and branch on
@@ -288,6 +288,7 @@ its presence.
 | `terminal_outside_archive` | error    | Bidirectional: a terminal-status ticket outside `archive/`, or a non-terminal one inside it.              |
 | `missing_required_field`   | error    | Ticket or document frontmatter is missing a required key.                                                 |
 | `frontmatter_parse_error`  | error    | Ticket file has unparseable YAML frontmatter.                                                             |
+| `filename_id_mismatch`     | error    | A ticket file is not named `<id>--<slug>.md` or `<id>.md` for its frontmatter id. Carries `path`.         |
 | `invalid_active_status`    | error    | `.knot.edn` `:active-status` is not in `:statuses`.                                                       |
 | `invalid_deferred_status`  | error    | `.knot.edn` `:deferred-status` is not in `:statuses`, or is terminal, the active status, or the first status that is neither. |
 | `child_of_deferred`        | warning  | A live ticket that isn't deferred has a deferred parent. `knot defer <id>` parks it with its umbrella.      |

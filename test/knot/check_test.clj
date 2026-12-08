@@ -1096,3 +1096,31 @@
       (let [scanned (check/scan tmp ".tickets" (str (fs/path tmp "elsewhere")))
             codes   (mapv :code (:issues (check/run (assoc scanned :config default-config))))]
         (is (not (some #{:unreachable_documents} codes)))))))
+
+(deftest filename-id-mismatch-test
+  (let [at (fn [id fname] (assoc (ticket id "open" [] :title "T")
+                                 :path (str "/tmp/fake/" fname)))]
+    (testing "a file named for its own id, slugged or bare, is clean"
+      (is (= [] (issues-of (run-with [(at "kno-01abc0000001" "kno-01abc0000001--t.md")
+                                      (at "kno-01abc0000002" "kno-01abc0000002.md")])
+                           :filename_id_mismatch))))
+
+    (testing "a hand-renamed file is an error naming the file and the ticket"
+      (let [[issue :as issues] (issues-of (run-with [(at "kno-01abc0000001" "notes.md")])
+                                          :filename_id_mismatch)]
+        (is (= 1 (count issues)))
+        (is (= :error (:severity issue)))
+        (is (= ["kno-01abc0000001"] (:ids issue)))
+        (is (= "/tmp/fake/notes.md" (:path issue)))
+        (is (= "notes.md is not named <id>--<slug>.md for ticket kno-01abc0000001"
+               (:message issue)))))
+
+    (testing "a file named for another id is an error naming both ids"
+      (let [[issue] (issues-of (run-with [(at "kno-01abc0000001" "kno-01zzz0000009--t.md")])
+                               :filename_id_mismatch)]
+        (is (= "kno-01zzz0000009--t.md is named for kno-01zzz0000009 but holds ticket kno-01abc0000001"
+               (:message issue)))))
+
+    (testing "a ticket with no id is left to missing_required_field"
+      (is (= [] (issues-of (run-with [(assoc-in (at "x" "notes.md") [:frontmatter :id] nil)])
+                           :filename_id_mismatch))))))

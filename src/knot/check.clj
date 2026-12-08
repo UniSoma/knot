@@ -320,6 +320,26 @@
                :message  (str id " depends on deferred " d
                               ", so it stays blocked until " d " is closed")}))))))
 
+(defn- check-filename-id
+  "Per-ticket: the file must be named `<id>--<slug>.md` or `<id>.md` for
+   the ticket's frontmatter id. `store/save!` finds a ticket's file by
+   that name, and one file named for no id-shaped id makes
+   `store/resolve-id` read every ticket for every lookup. Skipped when the ticket has no :id or no
+   :path; :missing_required_field reports a missing id."
+  [_ctx ticket]
+  (let [id    (get-in ticket [:frontmatter :id])
+        path  (:path ticket)
+        fname (some-> path fs/file-name str)
+        fid   (some-> fname store/filename-id)]
+    (when (and (some? id) fname (not= id fid))
+      [{:severity :error
+        :code     :filename_id_mismatch
+        :ids      [id]
+        :path     path
+        :message  (if (ticket/id-shaped? fid)
+                    (str fname " is named for " fid " but holds ticket " id)
+                    (str fname " is not named <id>--<slug>.md for ticket " id))}])))
+
 (def ^:private per-ticket-validators
   "Functions of `[ctx ticket]` -> seq of issues. `ctx` carries
    `:config` (merged), `:all-ids` (set of every known id) and
@@ -328,7 +348,8 @@
    check-required-fields check-terminal-outside-archive
    check-unknown-id check-acceptance check-legacy-acceptance
    check-reserved-sections check-duplicate-sections
-   check-legacy-documents-section check-deferred-neighbours])
+   check-legacy-documents-section check-deferred-neighbours
+   check-filename-id])
 
 (defn- per-ticket-issues
   "Run every per-ticket validator against every ticket. When `ids-filter`

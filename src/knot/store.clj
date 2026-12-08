@@ -330,6 +330,38 @@
       (catch java.util.concurrent.ExecutionException e
         (throw (or (ex-cause e) e))))))
 
+(defn- parse-file
+  "Parse the ticket file at `path`."
+  [path]
+  (ticket/parse (slurp (str path))))
+
+(defn- ticket-files
+  "Every ticket file across the live tickets directory and its `archive/`
+   subdirectory, sorted by filename: the non-hidden `*.md` entries, less
+   any document misfiled there, which is not a ticket. Lists each
+   directory rather than globbing it, because `resolve-id` pays for this
+   listing on every call."
+  [project-root tickets-dir]
+  (let [live    (fs/path project-root tickets-dir)
+        archive (fs/path project-root tickets-dir archive-subdir)]
+    (->> (concat (when (fs/directory? live)    (fs/list-dir live))
+                 (when (fs/directory? archive) (fs/list-dir archive)))
+         (keep (fn [p]
+                 (let [n (str (fs/file-name p))]
+                   (when (and (str/ends-with? n ".md")
+                              (not (str/starts-with? n "."))
+                              (not (doc/id-of n)))
+                     [n p]))))
+         (sort-by first)
+         (mapv second))))
+
+(defn filename-id
+  "The `<id>` part of a ticket filename, `<id>--<slug>.md` or `<id>.md`,
+   or nil for a name of neither form. The part need not be shaped like a
+   knot id: a hand-renamed `notes.md` gives `notes`."
+  [fname]
+  (second (re-matches #"(.+?)(?:--.+)?\.md" (str fname))))
+
 (defn load-all
   "Load and parse every ticket file across both the live tickets directory
    and its `archive/` subdirectory. Returns a vector of
@@ -337,15 +369,7 @@
    order, or an empty vector when neither directory exists or both are
    empty. Parses eagerly, so a corrupt file throws here."
   [project-root tickets-dir]
-  (let [live    (fs/path project-root tickets-dir)
-        archive (fs/path project-root tickets-dir archive-subdir)
-        files   (concat (when (fs/directory? live)    (fs/glob live    "*.md"))
-                        (when (fs/directory? archive) (fs/glob archive "*.md")))]
-    (->> files
-         ;; A document misfiled in the tickets directory is not a ticket.
-         (remove #(doc/id-of (str (fs/file-name %))))
-         (sort-by (comp str fs/file-name))
-         (map-in-parallel (comp ticket/parse slurp str)))))
+  (map-in-parallel parse-file (ticket-files project-root tickets-dir)))
 
 (defn- id-suffix
   "Return the post-prefix ULID portion of a ticket id (everything after
@@ -376,38 +400,69 @@
   (throw (ex-info (str "ticket not found: " input (doc/wrong-corpus-hint input))
                   {:kind :not-found :input input})))
 
+(defn- winning-layer
+  "The items of `items` (ids read by `id-of`) that `resolve-id`'s winning
+   layer matches against `input`: one item is a unique match, none is not
+   found, several are ambiguous."
+  [items id-of input]
+  (let [match (fn [pred] (filterv #(pred (id-of %)) items))
+        exact (match #(= % input))]
+    (if (= 1 (count exact))
+      exact
+      (let [pre-full (match #(and % (str/starts-with? % input)))]
+        (if (seq pre-full)
+          pre-full
+          (match #(when-let [s (id-suffix %)]
+                    (str/starts-with? s input))))))))
+
+(defn- resolve-from-filenames
+  "The ticket `input` resolves to, read from `paths`' filenames and parsed
+   alone, or nil when the filenames cannot answer: some file is not named
+   for an id, the winning layer holds no file or several, or the matched
+   file's frontmatter id differs from its filename."
+  [paths input]
+  (let [named (mapv (fn [p] [(filename-id (fs/file-name p)) p]) paths)]
+    (when (every? (comp ticket/id-shaped? first) named)
+      (let [hits (winning-layer named first input)]
+        (when (= 1 (count hits))
+          (let [[fid path] (first hits)
+                t          (parse-file path)]
+            (when (= fid (get-in t [:frontmatter :id]))
+              t)))))))
+
 (defn resolve-id
   "Resolve `input` (a possibly-partial ticket id) to a unique full ticket
-   by scanning frontmatter `:id` across both live and archive directories.
-   Layered matching:
+   across both live and archive directories. Layered matching:
      1. exact full-ID match wins;
      2. else a unique prefix match against the full ID (`mp-01jq8p`);
      3. else a unique prefix match against the post-prefix ULID portion
         (`01jq8p` — works without retyping the project prefix).
    Layer ordering is strict: a non-empty layer never falls through, so an
    ambiguous layer-2 match throws rather than continuing to layer 3.
+
+   Filenames answer first: when every ticket file is named for an
+   id-shaped id and exactly one matches at the winning layer, only that
+   file is parsed, and it is returned if its frontmatter `:id` agrees
+   with its filename. Anything else falls back to matching the
+   frontmatter `:id` of every ticket, which is canonical, so a file
+   renamed to a name not shaped like an id still resolves or makes a match
+   ambiguous. A file renamed to another id-shaped name can hide from the
+   filename match; `knot check` reports it as `filename_id_mismatch`.
+
    Returns the parsed ticket map `{:frontmatter ... :body ...}` on a
    unique match. Throws `ex-info` with `:kind :not-found` (message:
    `\"ticket not found: <input>\"`) when no ticket matches; with
    `:kind :ambiguous` and `:candidates [<full-ids>]` when more than one
    matches at the winning layer."
   [project-root tickets-dir input]
-  (let [all   (load-all project-root tickets-dir)
-        match (fn [pred]
-                (vec (filter (fn [t] (pred (get-in t [:frontmatter :id]))) all)))
-        exact (match #(= % input))]
-    (if (= 1 (count exact))
-      (first exact)
-      (let [pre-full (match #(and % (str/starts-with? % input)))]
-        (case (count pre-full)
-          1 (first pre-full)
-          0 (let [pre-suf (match #(when-let [s (id-suffix %)]
-                                    (str/starts-with? s input)))]
-              (case (count pre-suf)
-                1 (first pre-suf)
-                0 (not-found! input)
-                (ambiguous! input pre-suf)))
-          (ambiguous! input pre-full))))))
+  (let [paths (ticket-files project-root tickets-dir)]
+    (or (resolve-from-filenames paths input)
+        (let [all  (map-in-parallel parse-file paths)
+              hits (winning-layer all #(get-in % [:frontmatter :id]) input)]
+          (case (count hits)
+            1 (first hits)
+            0 (not-found! input)
+            (ambiguous! input hits))))))
 
 (defn try-resolve-id
   "Like `resolve-id` but returns the canonical full id *string* on a

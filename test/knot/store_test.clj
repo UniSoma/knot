@@ -703,6 +703,58 @@
         (is (= sentinel (slurp taken-path))
             "save-new! must never spit-overwrite an existing path; only CREATE_NEW")))))
 
+(deftest filename-id-test
+  (testing "reads the id from a slugged or a bare ticket filename"
+    (is (= "kno-01abc0000001" (store/filename-id "kno-01abc0000001--a-slug.md")))
+    (is (= "kno-01abc0000001" (store/filename-id "kno-01abc0000001.md"))))
+  (testing "a hand-made name gives its id part, shaped like an id or not"
+    (is (= "notes" (store/filename-id "notes.md")))
+    (is (= "my" (store/filename-id "my--notes.md")))))
+
+(deftest resolve-id-from-filenames-test
+  (testing "a unique filename match parses only the matched file"
+    (with-tmp tmp
+      (store/save! tmp ".tickets" "kno-01aaa0000001" "alpha"
+                   (mk-ticket "kno-01aaa0000001" "open") save-opts)
+      ;; Loading every ticket would throw on this file; the filename
+      ;; lookup never parses it.
+      (spit (str (fs/path tmp ".tickets" "kno-01bbb0000001--corrupt.md"))
+            "---\nid: [unclosed\ntitle: : :\n---\nbody\n")
+      (doseq [input ["kno-01aaa0000001" "kno-01aaa" "01aaa"]]
+        (is (= "kno-01aaa0000001"
+               (get-in (store/resolve-id tmp ".tickets" input) [:frontmatter :id]))
+            input))))
+
+  (testing "a hand-renamed file sharing a prefix keeps the match ambiguous"
+    (with-tmp tmp
+      (store/save! tmp ".tickets" "kno-01abc0000001" "one"
+                   (mk-ticket "kno-01abc0000001" "open") save-opts)
+      (store/save! tmp ".tickets" "kno-01abc0000002" "two"
+                   (mk-ticket "kno-01abc0000002" "open") save-opts)
+      (fs/move (fs/path tmp ".tickets" "kno-01abc0000002--two.md")
+               (fs/path tmp ".tickets" "notes.md"))
+      (doseq [input ["01abc" "kno-01abc"]]
+        (let [e (try (store/resolve-id tmp ".tickets" input)
+                     nil
+                     (catch clojure.lang.ExceptionInfo ex ex))]
+          (is (= :ambiguous (:kind (ex-data e))) input)
+          (is (= #{"kno-01abc0000001" "kno-01abc0000002"}
+                 (set (:candidates (ex-data e))))
+              input)))))
+
+  (testing "a matched file whose frontmatter id disagrees falls back to the scan"
+    (with-tmp tmp
+      (store/save! tmp ".tickets" "kno-01zzz0000009" "real"
+                   (mk-ticket "kno-01zzz0000009" "open") save-opts)
+      (fs/move (fs/path tmp ".tickets" "kno-01zzz0000009--real.md")
+               (fs/path tmp ".tickets" "kno-01abc0000003--real.md"))
+      (let [e (try (store/resolve-id tmp ".tickets" "01abc0000003")
+                   nil
+                   (catch clojure.lang.ExceptionInfo ex ex))]
+        (is (= :not-found (:kind (ex-data e)))))
+      (is (= "kno-01zzz0000009"
+             (get-in (store/resolve-id tmp ".tickets" "01zzz") [:frontmatter :id]))))))
+
 (deftest try-resolve-id-test
   (testing "unique match returns the canonical full id string"
     (with-tmp tmp

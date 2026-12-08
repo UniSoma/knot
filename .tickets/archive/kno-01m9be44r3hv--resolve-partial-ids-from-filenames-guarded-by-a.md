@@ -1,28 +1,29 @@
 ---
 id: kno-01m9be44r3hv
 title: Resolve partial ids from filenames, guarded by a full-scan fallback
-status: open
+status: closed
 type: task
 priority: 2
 mode: afk
 created: '2026-12-08T18:19:46.307674101Z'
-updated: '2026-12-08T18:34:45.748252086Z'
+updated: '2026-12-08T18:52:01.712308819Z'
+closed: '2026-12-08T18:52:01.712308819Z'
 tags:
 - perf
 - settled
 acceptance:
 - title: A partial id resolves from filenames and parses only the matched file when every ticket file is named `<id>--<slug>.md` or `<id>.md`; exact, full-prefix and suffix-prefix layers, not-found and ambiguous outcomes match the full scan
-  done: false
+  done: true
 - title: When any ticket file is not named for an id, or the matched file's frontmatter id differs from its filename id, resolution falls back to the full frontmatter scan
-  done: false
+  done: true
 - title: 'A test covers the reproduced hazard: two tickets share a prefix and one file is hand-renamed; resolving the shared prefix reports `ambiguous_id`, as the full scan does, instead of returning the other ticket'
-  done: false
+  done: true
 - title: A new `knot check` rule reports each ticket file not named for an id and each file whose filename id disagrees with its frontmatter id; help and the skill source carry the new code and `knot skill install` regenerates `.claude/skills/knot/` in the same commit
-  done: false
+  done: true
 - title: '`store/resolve-id` of a partial id on proj-5000 takes under 20 ms in-process (from about 460 ms); `update <id> --add-tag --json` on proj-5000 runs under 250 ms wall (from about 580 ms)'
-  done: false
+  done: true
 - title: Read commands on proj-5000 print output byte-identical to knot@32b8500; `bb test` and `clj-kondo --lint src test` pass
-  done: false
+  done: true
 ---
 
 ## Description
@@ -61,3 +62,17 @@ Class sweep:
 - `store/load-one`, `store/find-existing-path`: out, they already find a full id by filename glob.
 - `cli.clj` `show`, `dep`, `link`, `plan-status` loading the corpus after resolving: out, they need the whole corpus for inverses and gates; loading it once per command is noted on kno-01m9b132p63h.
 - `store/resolve-doc` (scans `load-all-docs` for a document id): dropped, below the ticket bar: documents are few per project and the investigation measured no cost for them.
+
+## Notes
+
+**2026-12-08T18:46:44.268697992Z**
+
+Amendment (proposed at landing, for the user to confirm): the Decisions say store/filename-id returns nil unless the id part is shaped like a knot id, and that the check rule calls it. Kept literally, knot check would report every file whose id is hand-made but whose name matches it (`a.md` holding id `a`) with a false message, and 6 existing check tests with such fixtures failed. As landed, store/filename-id returns the raw `<id>` part of the name; resolve-id's guard additionally requires every part to be id-shaped (ticket/id-shaped?), so lookup behaviour is as decided; and filename_id_mismatch fires only when that part differs from the frontmatter id, with the 'is not named <id>--<slug>.md' message when the part is not id-shaped and 'is named for <other id>' when it is. A project whose ids are not knot-shaped therefore resolves by full scan without a check issue. Also: ticket-files lists the two directories with fs/list-dir instead of fs/glob (same set: non-hidden *.md), because the glob plus sort cost 30 ms of the 20 ms budget.
+
+**2026-12-08T18:51:59.751881331Z**
+
+Measured at landing on proj-5000 (5000 tickets): store/resolve-id of an 8-character partial id in-process 14-19 ms over 7 warm runs (41-47 ms before ticket-files moved from fs/glob to fs/list-dir; about 460 ms with the full scan). update <partial> --add-tag --json 144 ms median of 3 wall runs through bb -cp src:resources -m knot.main (707 ms on the installed knot 0.16.0). Read commands on proj-5000 are byte-identical to the installed knot, and the corrupt-ticket scratch project prints the same output and exit codes for ls, ls --json, ready, show, start and check --json.
+
+**2026-12-08T18:52:01.712308819Z**
+
+resolve-id answers from filenames when every ticket file is named for an id-shaped id and one file matches with an agreeing frontmatter id, else falls back to the full scan; knot check reports filename_id_mismatch (error) for a file not named for its id. resolve-id on proj-5000 went from about 460 ms to about 16 ms; update <partial> from 707 ms to 144 ms. An amendment to the filename-id Decision is noted above for the user to confirm.
