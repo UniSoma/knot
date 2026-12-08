@@ -38,3 +38,5 @@ The session persists between evaluations — namespaces and state are maintained
 A name that matches more than one top-level form, such as a `declare` and its `defn`, fails with `:error-type :ambiguous-form` and exit 1; clj-surgeon never picks one. Its `:matches` list each form's `:line`: rerun with `:line <n>` in place of `:form`. `format-age-days` in `src/knot/output.clj` shows both.
 
 clj-surgeon runs `bb` in the working directory, so a `bb.edn` that does not parse fails every call there. Run it from another directory with an absolute `:file`.
+
+clj-surgeon reads `.clj`/`.cljs`/`.cljc` only. On `bb.edn` or any other EDN file, `:ls` exits 0 with `:form-count 0` and `:cat :form` fails with `:error-type :form-not-found`, its remedies pointing back to `:ls`. Read EDN files as plain text.
