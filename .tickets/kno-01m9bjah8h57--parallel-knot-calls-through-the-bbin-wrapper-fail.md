@@ -6,7 +6,7 @@ type: bug
 priority: 2
 mode: hitl
 created: '2026-12-08T19:33:10.033509652Z'
-updated: '2026-12-08T19:33:10.033509652Z'
+updated: '2026-12-08T20:01:14.750691836Z'
 tags:
 - install
 - triage
@@ -59,3 +59,9 @@ So two parallel calls fail rarely; the odds grow with fan-out.
 
 - Fix where: report to bbin (unique temp name via `fs/create-temp-file`, or write to a temp name and rename), install knot another way (a plain shell wrapper running `bb -cp <root>/src:<root>/resources -m knot.main`), or both?
 - Until a fix lands, does the "one knot call at a time" rule live on the wiki (the user's call on entry 4), with no change to the knot skill?
+
+## Notes
+
+**2026-12-08T20:01:14.750691836Z**
+
+The race is not knot-specific: on 2026-12-08 clj-surgeon, also installed through bbin, failed with "Could not locate clj_surgeon/core.clj on classpath" while other bb commands ran beside it. A fix should cover every bbin-installed tool (bbin's temp config naming, or how the tools are installed), not knot alone.
