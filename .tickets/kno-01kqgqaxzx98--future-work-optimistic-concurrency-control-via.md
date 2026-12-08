@@ -1,12 +1,12 @@
 ---
 id: kno-01kqgqaxzx98
 title: 'Future-work: optimistic concurrency control via :updated'
-status: open
+status: deferred
 type: task
 priority: 4
 mode: hitl
 created: '2026-05-01T02:54:25.277798011Z'
-updated: '2026-12-08T13:38:03.882685716Z'
+updated: '2026-12-08T17:12:15.022612778Z'
 tags:
 - future
 - concurrency
@@ -36,3 +36,9 @@ Today knot does no locking and assumes one writer per ticket at a time. As multi
 - The JSON envelope adopted in the v0.3 cut already returns `updated` on every read, so the round-trip is naturally available.
 
 This is **not** for v0.3. Reopen this ticket once real conflicts surface in practice or once multi-agent parallelism becomes routine. Until then, the concurrency model is documented in README (per the v0.3 docs slice).
+
+## Notes
+
+**2026-12-08T17:12:15.022612778Z**
+
+No one asked for this yet...
