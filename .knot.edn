@@ -22,7 +22,8 @@
  :default-priority 2
 
  ;; Status workflow, in display order. Edit to add e.g. "review".
- :statuses ["open" "in_progress" "closed"]
+ ;; "deferred" parks tickets that are sound but not for now.
+ :statuses ["open" "in_progress" "deferred" "closed"]
 
  ;; Statuses that are terminal — files of tickets in these statuses
  ;; auto-move to <tickets-dir>/archive/.

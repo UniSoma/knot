@@ -12,7 +12,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Added/Changed/Fixed/Removed
+### Added
+
+- **`knot defer <id>…` parks tickets that are sound but not for now, and `knot undefer <id>…` brings them back.** A deferred ticket stays live: it keeps blocking its dependents, holds its umbrella open and counts in `LEV`, `LVL`, `CPL` and `CC`. `list`, `ready`, `blocked` and prime's Ready section hide it unless `--status` names the deferred status, and prime's header reports a `deferred: N` count (`deferred_count` under `--json`). Deferring an umbrella defers its live subtree down `:parent`, whichever command makes the move (`defer`, `status`, `update --status`), and undeferring or reopening it brings the subtree back to intake; the move is refused, with nothing written, while a descendant is in progress. `defer --summary` records why as a note. `knot check` warns about a live ticket under a deferred parent (`child_of_deferred`) and about one that depends on a deferred ticket (`depends_on_deferred`). See ADR 0023.
+- **A `:deferred-status` config key names the deferred status.** New projects get `"deferred"` in the default `:statuses`. A project whose `:statuses` doesn't list it, as every project made by an older `knot init` does, keeps working as before with deferral off; `defer` and `undefer` then refuse and say how to turn it on. `knot info` reports the deferred status, or `off` (`allowed_values.deferred_status`, `null` when off).
+
+### Changed
+
+- **The default `:statuses` is now `["open" "in_progress" "deferred" "closed"]`.** A project with no `:statuses` in its `.knot.edn` picks up deferral with it.
 
 ## [0.16.0] - 2026-12-01
 

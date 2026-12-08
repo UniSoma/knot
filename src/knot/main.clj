@@ -705,6 +705,45 @@
 
               :else (throw e))))))))
 
+(defn- deferral-handler
+  "Run `knot defer` / `knot undefer` over one or more ids via `cmd-fn`.
+   Prints each saved path on its own stdout line, or one JSON envelope
+   under `--json`. `--summary` (declared on defer only) is passed through
+   as the note text. A refusal writes nothing and exits 1: a
+   required-documents refusal as its gate failure; anything else as the
+   not_found, ambiguous_id or invalid_argument envelope under `--json`,
+   else as a `knot <cmd>: <msg>` line on stderr."
+  [cmd-name cmd-key cmd-fn argv]
+  (let [{:keys [value-opts argv]} (extract-value-flags
+                                   argv
+                                   (get help/registry cmd-key))
+        {:keys [args opts]}       (bcli/parse-args argv (spec cmd-key))
+        merged                    (merge opts value-opts)
+        json?                     (boolean (:json opts))]
+    (when (empty? args)
+      (die-missing-arg cmd-name json? "one or more ticket ids are required"))
+    (try
+      (let [out (cmd-fn (discover-ctx)
+                        (cond-> {:ids (vec args) :json? json?}
+                          (contains? merged :summary)
+                          (assoc :summary (:summary merged))))]
+        (if json?
+          (println-out (str out))
+          (doseq [path out]
+            (println-out (str path)))))
+      (catch clojure.lang.ExceptionInfo e
+        (let [data (ex-data e)]
+          (cond
+            (:missing-required-docs data)
+            (emit-gate-failure!
+             cmd-name json? "missing_required_docs" (.getMessage e)
+             {:missing_doc_types (vec (:missing-doc-types data))
+              :target            (:target data)})
+
+            json? (emit-json-failure! e data)
+
+            :else (die (str "knot " cmd-name ": " (.getMessage e)))))))))
+
 (defn- edge-handler
   "Run `dep` or `undep`: `knot <cmd> <from> <to>`. On cycle rejection
    (only possible for `dep`), prints the offending path to stderr and
@@ -1660,6 +1699,8 @@
         "start"   (transition-handler "start"  :start  1 cli/start-cmd  rest-argv)
         "close"   (transition-handler "close"  :close  1 cli/close-cmd  rest-argv)
         "reopen"  (transition-handler "reopen" :reopen 1 cli/reopen-cmd rest-argv)
+        "defer"   (deferral-handler "defer"   :defer   cli/defer-cmd   rest-argv)
+        "undefer" (deferral-handler "undefer" :undefer cli/undefer-cmd rest-argv)
         "delete"  (delete-handler rest-argv)
         "dep"      (dep-handler rest-argv)
         "undep"    (edge-handler "undep" :undep cli/undep-cmd rest-argv)

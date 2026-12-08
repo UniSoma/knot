@@ -111,24 +111,16 @@
           (filter (fn [[_ v]] (some? v)))
           pairs)))
 
-(defn- first-intake-status
-  "Return the first status from `statuses` that is neither the active
-   status nor in `terminal-statuses` — the project's intake lane that
-   `knot create` and `knot reopen` should target. Returns nil when no
-   such status exists in the configured `:statuses`."
-  [statuses active-status terminal-statuses]
-  (first (remove (some-fn #{active-status}
-                          (set terminal-statuses))
-                 statuses)))
-
 (defn- resolve-ctx
   "Fill in defaults and lazy lookups (git user.name, current time) when the
    caller did not provide them. Assignee precedence: explicit ctx
    `:assignee` wins; else `:default-assignee` from config when that key is
    present (even with a nil value, which means \"no default — do not
-   consult git\"); else git `user.name`."
+   consult git\"); else git `user.name`. `:deferred-status`, when ctx
+   leaves it nil, is settled against the merged `:statuses`, not taken
+   from the defaults."
   [ctx]
-  (let [defaults (config/defaults)
+  (let [defaults (dissoc (config/defaults) :deferred-status)
         merged   (merge defaults
                         {:assignee (when-not (contains? ctx :assignee)
                                      (if (contains? ctx :default-assignee)
@@ -136,7 +128,8 @@
                                        (git/user-name)))}
                         ctx
                         ;; deterministic 'now' for tests; fall back to wall clock
-                        (when-not (:now ctx) {:now (now-iso)}))]
+                        (when-not (:now ctx) {:now (now-iso)}))
+        merged   (config/with-deferred-status merged)]
     ;; The document corpus root is derived from three config values, so it
     ;; is resolved once here rather than at each of the fifteen call sites
     ;; that need it. `knot.store` still never reads config: it is handed an
@@ -188,14 +181,15 @@
   (validate-no-section-headings! "--description" (:description opts))
   (validate-no-section-headings! "--design" (:design opts))
   (let [{:keys [project-root prefix tickets-dir statuses active-status
-                terminal-statuses default-type default-priority default-mode
-                now assignee]}
+                terminal-statuses deferred-status default-type
+                default-priority default-mode now assignee]}
         (resolve-ctx ctx)
         title    (:title opts)
         slug     (ticket/derive-slug title)
         body     (build-body opts)
         gen-id   #(ticket/generate-id prefix)
-        intake   (or (first-intake-status statuses active-status terminal-statuses)
+        intake   (or (config/first-intake-status statuses active-status terminal-statuses
+                                          deferred-status)
                      "open")
         rel-order (or (:rel-order opts)
                       (concat (for [d (:dep opts)]  [:dep d])
@@ -577,6 +571,161 @@
       (dissoc fm fm-key)
       (assoc fm fm-key result))))
 
+(defn- live-descendants
+  "Every non-terminal ticket below `id` down `:parent`, at any depth.
+   The walk passes through terminal tickets, so a live grandchild under a
+   closed child is still reached. `:deps` and `:links` are never
+   followed."
+  [all-tickets id terminal-statuses]
+  (let [tid       #(get-in % [:frontmatter :id])
+        by-parent (group-by #(get-in % [:frontmatter :parent]) all-tickets)
+        terminal? (set terminal-statuses)]
+    (loop [queue [id] seen #{id} out []]
+      (if (empty? queue)
+        (remove #(terminal? (get-in % [:frontmatter :status])) out)
+        (let [kids (remove #(seen (tid %)) (get by-parent (first queue)))]
+          (recur (into (subvec queue 1) (map tid kids))
+                 (into seen (map tid kids))
+                 (into out kids)))))))
+
+(defn- plan-cascade
+  "The descendants that `ticket`'s move from `source` to `target`
+   carries with it (ADR 0023), each with its new status, or nil when the
+   move doesn't cascade. A move into the deferred status carries every
+   live descendant not already deferred; a move from the deferred status
+   to the intake status carries every deferred descendant back. Throws
+   before anything is written when a live descendant is in the active
+   status, or when the required-documents gate refuses a descendant."
+  [{:keys [statuses active-status terminal-statuses deferred-status
+           required-docs docs-root]}
+   ticket source target all-tickets {:keys [force? summary]}]
+  (let [intake (config/first-intake-status statuses active-status terminal-statuses
+                                    deferred-status)
+        into?  (and deferred-status (= target deferred-status)
+                    (not= source deferred-status))
+        out?   (and deferred-status (= source deferred-status)
+                    (= target intake))]
+    (when (or into? out?)
+      (let [id     (get-in ticket [:frontmatter :id])
+            status #(get-in % [:frontmatter :status])
+            desc   (live-descendants all-tickets id terminal-statuses)
+            active (mapv #(get-in % [:frontmatter :id])
+                         (filter #(= active-status (status %)) desc))
+            moved  (filter #(if into?
+                              (not= deferred-status (status %))
+                              (= deferred-status (status %)))
+                           desc)]
+        (when (seq active)
+          (throw (ex-info (str "can't move " id (if into? " into " " out of ")
+                               deferred-status " while a descendant is in "
+                               active-status ": " (str/join ", " active))
+                          {:invalid-argument      :active-descendants
+                           :active-descendant-ids active})))
+        (doseq [d moved
+                :let [did (get-in d [:frontmatter :id])]]
+          (run-required-docs-gate!
+           {:source            (status d)
+            :target            target
+            :ticket-docs       (delay (query/documents-for
+                                       (store/load-docs-meta-for docs-root did)
+                                       did))
+            :required-docs     required-docs
+            :terminal-statuses terminal-statuses
+            :force?            force?
+            :summary           summary}))
+        (mapv #(assoc-in % [:frontmatter :status] target) moved)))))
+
+(defn- save-cascade!
+  "Write each ticket `plan-cascade` returned."
+  [{:keys [project-root tickets-dir terminal-statuses now]} moved]
+  (doseq [d moved]
+    (store/save! project-root tickets-dir (get-in d [:frontmatter :id]) nil d
+                 {:now now :terminal-statuses terminal-statuses})))
+
+(defn- plan-status
+  "Run every check a transition of `loaded` to `(:status opts)` makes
+   (the claim, the three gates and the deferral cascade) and return the
+   writes it needs as `{:full-id :ticket :cascade}`, writing nothing.
+   `(:summary opts)` or `(:note opts)`, when non-blank, is appended as a
+   note."
+  [{:keys [project-root tickets-dir active-status terminal-statuses
+           docs-root required-docs now] :as resolved}
+   loaded {:keys [status summary force? assignee note] :as opts}]
+  (guard-unassigned! loaded opts)
+  (let [full-id  (get-in loaded [:frontmatter :id])
+        source   (get-in loaded [:frontmatter :status])
+        ac       (get-in loaded [:frontmatter :acceptance])
+        all      (delay (store/load-all project-root tickets-dir))
+        bypass?  (= :bypass
+                    (gate-acceptance! {:source            source
+                                       :target            status
+                                       :acceptance        ac
+                                       :active-status     active-status
+                                       :terminal-statuses terminal-statuses
+                                       :force?            force?
+                                       :summary           summary}))
+        _        (when bypass?
+                   (warn! (str "knot: forcing transition with "
+                               (count (acceptance/open-titles ac))
+                               " unchecked acceptance criteria; "
+                               "recorded in summary.")))
+        oc-bypass?
+        (= :bypass
+           (gate-open-children! {:source            source
+                                 :target            status
+                                 :ticket            loaded
+                                 :all-tickets       @all
+                                 :active-status     active-status
+                                 :terminal-statuses terminal-statuses
+                                 :force?            force?
+                                 :summary           summary}))
+        _        (when oc-bypass?
+                   (warn-open-children-bypass!
+                    (if (= source active-status) :close :start)
+                    (open-child-ids loaded @all terminal-statuses)))
+        ;; Read the corpus only when a requirement is configured for this
+        ;; target, so the gate costs nothing in the common case where
+        ;; :required-docs is empty.
+        ;; Directory-scoped read, then filtered by the authoritative
+        ;; `ticket` field, exactly as `show` and `document list` do. The
+        ;; directory scopes; the field decides. Unfiltered, a ticket
+        ;; passes its gate on a document that belongs to another one.
+        docs*    (delay (query/documents-for
+                         (store/load-docs-meta-for docs-root full-id)
+                         full-id))
+        _        (run-required-docs-gate! {:source            source
+                                           :target            status
+                                           :ticket-docs       docs*
+                                           :required-docs     required-docs
+                                           :terminal-statuses terminal-statuses
+                                           :force?            force?
+                                           :summary           summary})
+        cascade  (plan-cascade resolved loaded source status @all opts)
+        new-fm   (cond-> (assoc (:frontmatter loaded) :status status)
+                   (contains? opts :assignee)
+                   (clear-when :assignee str/blank? assignee)
+                   (seq (:external-ref opts))
+                   (apply-list-deltas :external_refs
+                                      (:external-ref opts) nil))
+        text     (some #(when-not (str/blank? (or % "")) (str/trim %))
+                       [summary note])
+        body*    (if text
+                   (ticket/append-note (:body loaded) now text)
+                   (:body loaded))]
+    {:full-id full-id
+     :ticket  (assoc loaded :frontmatter new-fm :body body*)
+     :cascade cascade}))
+
+(defn- apply-status!
+  "Write a `plan-status` plan: the ticket, then its cascade. Returns the
+   ticket's saved path."
+  [{:keys [project-root tickets-dir terminal-statuses now] :as resolved}
+   {:keys [full-id ticket cascade]}]
+  (let [saved (store/save! project-root tickets-dir full-id nil ticket
+                           {:now now :terminal-statuses terminal-statuses})]
+    (save-cascade! resolved cascade)
+    saved))
+
 (defn status-cmd
   "Transition the ticket whose id is `(:id opts)` (full or partial) to
    `(:status opts)`. The resolver canonicalizes the id before save so
@@ -606,6 +755,11 @@
    would fire, a single `--force` bypasses both and stderr emits one
    warning per gate.
 
+   A move into the deferred status, or from it back to the intake
+   status, also writes the live descendants it carries down `:parent`
+   (`plan-cascade`), and throws before any write while a descendant is
+   in the active status.
+
    With `:json? true`, returns a v0.3 success-envelope JSON string
    wrapping the post-mutation ticket under `:data` instead of the saved
    path. When the new status is in `:terminal-statuses`, the envelope
@@ -613,9 +767,8 @@
    not have to infer archive routing. Returns nil when no ticket
    matches (json mode does not change the not-found contract; the
    handler emits the envelope)."
-  [ctx {:keys [id status summary json? force? assignee] :as opts}]
-  (let [{:keys [project-root tickets-dir active-status terminal-statuses
-                docs-root required-docs now]}
+  [ctx {:keys [id status summary json?] :as opts}]
+  (let [{:keys [project-root tickets-dir terminal-statuses] :as resolved}
         (resolve-ctx ctx)]
     (when (and (some? summary)
                (not (contains? (or terminal-statuses #{}) status)))
@@ -623,72 +776,11 @@
                            "terminal status; " status " is non-terminal")
                       {:status status})))
     (when-let [loaded (resolve-or-nil project-root tickets-dir id)]
-      (guard-unassigned! loaded opts)
-      (let [full-id  (get-in loaded [:frontmatter :id])
-            source   (get-in loaded [:frontmatter :status])
-            ac       (get-in loaded [:frontmatter :acceptance])
-            all      (delay (store/load-all project-root tickets-dir))
-            bypass?  (= :bypass
-                        (gate-acceptance! {:source            source
-                                           :target            status
-                                           :acceptance        ac
-                                           :active-status     active-status
-                                           :terminal-statuses terminal-statuses
-                                           :force?            force?
-                                           :summary           summary}))
-            _        (when bypass?
-                       (warn! (str "knot: forcing transition with "
-                                   (count (acceptance/open-titles ac))
-                                   " unchecked acceptance criteria; "
-                                   "recorded in summary.")))
-            oc-bypass?
-            (= :bypass
-               (gate-open-children! {:source            source
-                                     :target            status
-                                     :ticket            loaded
-                                     :all-tickets       @all
-                                     :active-status     active-status
-                                     :terminal-statuses terminal-statuses
-                                     :force?            force?
-                                     :summary           summary}))
-            _        (when oc-bypass?
-                       (warn-open-children-bypass!
-                        (if (= source active-status) :close :start)
-                        (open-child-ids loaded @all terminal-statuses)))
-            ;; Read the corpus only when a requirement is configured for this
-            ;; target, so the gate costs nothing in the common case where
-            ;; :required-docs is empty.
-            ;; Directory-scoped read, then filtered by the authoritative
-            ;; `ticket` field, exactly as `show` and `document list` do. The
-            ;; directory scopes; the field decides. Unfiltered, a ticket
-            ;; passes its gate on a document that belongs to another one.
-            docs*    (delay (query/documents-for
-                             (store/load-docs-meta-for docs-root full-id)
-                             full-id))
-            _        (run-required-docs-gate! {:source            source
-                                                 :target            status
-                                                 :ticket-docs       docs*
-                                                 :required-docs     required-docs
-                                                 :terminal-statuses terminal-statuses
-                                                 :force?            force?
-                                                 :summary           summary})
-            new-fm   (cond-> (assoc (:frontmatter loaded) :status status)
-                       (contains? opts :assignee)
-                       (clear-when :assignee str/blank? assignee)
-                       (seq (:external-ref opts))
-                       (apply-list-deltas :external_refs
-                                          (:external-ref opts) nil))
-            body*    (if (and (some? summary) (not (str/blank? summary)))
-                       (ticket/append-note (:body loaded)
-                                           now
-                                           (str/trim summary))
-                       (:body loaded))
-            ticket   (assoc loaded :frontmatter new-fm :body body*)
-            saved    (store/save! project-root tickets-dir full-id nil ticket
-                                  {:now now :terminal-statuses terminal-statuses})]
+      (let [plan  (plan-status resolved loaded opts)
+            saved (apply-status! resolved plan)]
         (if json?
           (output/touched-ticket-json
-           (store/load-one project-root tickets-dir full-id)
+           (store/load-one project-root tickets-dir (:full-id plan))
            (archive-meta terminal-statuses status saved))
           saved)))))
 
@@ -711,15 +803,93 @@
 
 (defn reopen-cmd
   "Sugar for `status-cmd`: transition `(:id opts)` to the project's
-   intake status — the first entry in `:statuses` that is neither
-   `:active-status` nor in `:terminal-statuses`. Falls back to `\"open\"`
-   when no such status is configured. The `:closed` frontmatter key is
-   cleared by `knot.store/save!` because the intake lane is non-terminal."
+   intake status — the first entry in `:statuses` that is not
+   `:active-status`, the deferred status or in `:terminal-statuses`.
+   Falls back to `\"open\"` when no such status is configured. Reopening
+   a deferred ticket undefers it, with the cascade `status-cmd` applies.
+   The `:closed` frontmatter key is cleared by `knot.store/save!`
+   because the intake lane is non-terminal."
   [ctx opts]
-  (let [{:keys [statuses active-status terminal-statuses]} (resolve-ctx ctx)
-        target (or (first-intake-status statuses active-status terminal-statuses)
+  (let [{:keys [statuses active-status terminal-statuses deferred-status]}
+        (resolve-ctx ctx)
+        target (or (config/first-intake-status statuses active-status terminal-statuses
+                                        deferred-status)
                    "open")]
     (status-cmd ctx (assoc opts :status target))))
+
+(defn- require-deferral!
+  "Throw the `invalid_argument` refusal `defer` and `undefer` give
+   when the project has no deferred status, naming how to turn it on."
+  [{:keys [deferred-status]} cmd-name]
+  (when-not deferred-status
+    (throw (ex-info (str "deferral is off in this project, so " cmd-name
+                         " has nothing to do: add \"deferred\" to :statuses"
+                         " in .knot.edn (or set :deferred-status to a status"
+                         " :statuses lists) to turn it on")
+                    {:invalid-argument :deferral-off}))))
+
+(defn- run-plans!
+  "Write every plan in `plans` and return the saved paths, or under
+   `json?` an envelope holding the named tickets after the write. Every
+   plan was made, and so checked, before this first write."
+  [{:keys [project-root tickets-dir] :as resolved} plans json?]
+  ;; Each plan was made from the corpus as it stood before any write, so a
+  ;; named ticket can also sit in another plan's cascade, as a stale copy
+  ;; without its note. Its own plan writes it; the cascade copy is dropped.
+  (let [named (set (map :full-id plans))
+        plans (mapv (fn [p]
+                      (update p :cascade
+                              (fn [c] (vec (remove #(named (get-in % [:frontmatter :id])) c)))))
+                    plans)
+        paths (mapv #(apply-status! resolved %) plans)]
+    (if json?
+      (output/touched-tickets-json
+       (mapv #(store/load-one project-root tickets-dir (:full-id %)) plans))
+      paths)))
+
+(defn defer-cmd
+  "Move every ticket in `(:ids opts)` (full or partial) into the deferred
+   status, cascading down `:parent` (ADR 0023). `(:summary opts)`, when
+   non-blank, is recorded as a note on each named ticket. Every id and
+   every descendant is checked before the first write, so a refused call
+   writes nothing. A ticket already deferred is saved again, with the
+   note, rather than refused. Throws `:deferral-off` when the project has
+   no deferred status. Returns the saved paths, or under `:json?` an
+   envelope holding the named tickets."
+  [ctx {:keys [ids summary json?]}]
+  (let [{:keys [project-root tickets-dir deferred-status] :as resolved}
+        (resolve-ctx ctx)
+        _      (require-deferral! resolved "defer")
+        loaded (mapv #(store/resolve-id project-root tickets-dir %) ids)
+        plans  (mapv #(plan-status resolved % {:status deferred-status
+                                               :note   summary})
+                     loaded)]
+    (run-plans! resolved plans json?)))
+
+(defn undefer-cmd
+  "Move every ticket in `(:ids opts)` (full or partial) from the deferred
+   status back to the intake status, cascading down `:parent` (ADR 0023).
+   A named ticket that isn't deferred is an `invalid_argument` refusal.
+   Every id and every descendant is checked before the first write, so a
+   refused call writes nothing. Throws `:deferral-off` when the project
+   has no deferred status. Returns what `defer-cmd` returns."
+  [ctx {:keys [ids json?]}]
+  (let [{:keys [project-root tickets-dir statuses active-status
+                terminal-statuses deferred-status] :as resolved}
+        (resolve-ctx ctx)
+        _      (require-deferral! resolved "undefer")
+        intake (config/first-intake-status statuses active-status terminal-statuses
+                                    deferred-status)
+        loaded (mapv #(store/resolve-id project-root tickets-dir %) ids)]
+    (doseq [t loaded
+            :let [{:keys [id status]} (:frontmatter t)]
+            :when (not= deferred-status status)]
+      (throw (ex-info (str id " is " status ", not " deferred-status
+                           "; only a deferred ticket can be undeferred")
+                      {:invalid-argument :not-deferred :id id})))
+    (run-plans! resolved
+                (mapv #(plan-status resolved % {:status intake}) loaded)
+                json?)))
 
 (defn- format-cycle-path
   "Format a cycle path `[a b c a]` as `a → b → c → a` for human messages."
@@ -1347,7 +1517,9 @@
    title in place, keeping its position and `:done` state.
    `(:status opts)` transitions the ticket's status in the same call;
    the v0.3 acceptance gate fires *after* AC mutations so
-   `--ac \"last\" --done --status closed` works in one shot.
+   `--ac \"last\" --done --status closed` works in one shot. A
+   `:status` move into the deferred status, or from it back to the
+   intake status, cascades as in `status-cmd`.
    Optional frontmatter fields (`:assignee`, `:parent`, `:tags`,
    `:external_refs`) are cleared when the supplied value is blank or
    empty. Returns the saved path, or nil when no ticket matches; throws
@@ -1378,7 +1550,7 @@
   (validate-ac-delta-opts! opts)
   (validate-ac-opts! opts)
   (let [{:keys [project-root tickets-dir active-status terminal-statuses
-                docs-root required-docs now]}
+                docs-root required-docs now] :as resolved}
         (resolve-ctx ctx)]
     (when (and (some? (:summary opts))
                (contains? opts :status)
@@ -1450,6 +1622,10 @@
                                                  :terminal-statuses terminal-statuses
                                                  :force?            (:force? opts)
                                                  :summary           (:summary opts)}))
+            cascade  (when (contains? opts :status)
+                       (plan-cascade resolved loaded source target @all
+                                     {:force?  (:force? opts)
+                                      :summary (:summary opts)}))
             fm**     (cond-> fm*
                        (contains? opts :status) (assoc :status target))
             body0    (update-body (:body loaded) opts)
@@ -1460,7 +1636,8 @@
                        body0)
             ticket*  (assoc loaded :frontmatter fm** :body body*)
             saved    (store/save! project-root tickets-dir full-id nil ticket*
-                                  {:now now :terminal-statuses terminal-statuses})]
+                                  {:now now :terminal-statuses terminal-statuses})
+            _        (save-cascade! resolved cascade)]
         (if (:json? opts)
           (output/touched-ticket-json
            (store/load-one project-root tickets-dir full-id)
@@ -1533,7 +1710,8 @@
    values — see `listing/criteria`), `:limit`, and the table options."
   [source ctx opts]
   (let [resolved (resolve-ctx ctx)
-        {:keys [project-root tickets-dir terminal-statuses docs-root now]} resolved
+        {:keys [project-root tickets-dir terminal-statuses deferred-status
+                docs-root now]} resolved
         all    (store/load-all project-root tickets-dir)
         ;; Frontmatter only: a listing needs each document's type and
         ;; nothing else, and the bodies are the large part by design.
@@ -1542,10 +1720,11 @@
         docs   (store/load-all-docs-meta
                 docs-root)
         result (-> (listing/rows all terminal-statuses
-                                 {:source  source
-                                  :scope   (select-keys opts [:closure :via :component])
-                                  :filters (listing/criteria opts)
-                                  :limit   (:limit opts)})
+                                 {:source          source
+                                  :scope           (select-keys opts [:closure :via :component])
+                                  :filters         (listing/criteria opts)
+                                  :limit           (:limit opts)
+                                  :deferred-status deferred-status})
                    (listing/attach-doc-types docs))]
     (if (:json? opts)
       (output/ls-json result)
@@ -1823,7 +2002,9 @@
    as `skill_installed`/`skill_dir`/`skill_stale`/`skill_version`.
 
    Filters apply uniformly across all four sections (in_progress,
-   ready_to_close, ready, recently_closed). For ready, filters apply BEFORE the cap, so
+   ready_to_close, ready, recently_closed). Ready also hides deferred
+   tickets unless `:status` names the deferred status, and the project
+   header counts every deferred ticket. For ready, filters apply BEFORE the cap, so
    `--mode afk --limit 5` yields up to 5 afk-mode ready tickets. The
    recently_closed section is filtered before the compact projection so
    the full ticket fields are available for matching."
@@ -1842,10 +2023,17 @@
         (output/prime-json data)
         (output/prime-text data)))
     (let [{:keys [project-root tickets-dir terminal-statuses active-status
-                  prefix project-name now afk-mode docs-root]} (resolve-ctx ctx)
+                  deferred-status prefix project-name now afk-mode docs-root]}
+          (resolve-ctx ctx)
           all          (store/load-all project-root tickets-dir)
           archive-cnt  (count-archive all terminal-statuses)
           live-cnt     (- (count all) archive-cnt)
+          ;; Deferred tickets leave Ready, so the header counts them: parked
+          ;; work must never vanish from the primer entirely (ADR 0023).
+          deferred-cnt (when deferred-status
+                         (count (filter #(= deferred-status
+                                            (get-in % [:frontmatter :status]))
+                                        all)))
           ;; Mode is a scalar here (backward compat with existing callers);
           ;; wrap it so the view's criteria projection sees a set.
           criteria     (listing/criteria (assoc opts :mode (when (some? mode) #{mode})))
@@ -1869,7 +2057,10 @@
           ready-to-close* (listing/attach-doc-types (vec ready-to-close*) doc-meta)
           ready*       (query/ready all terminal-statuses)
           ready-filtered (listing/attach-doc-types
-                          (vec (query/filter-tickets ready* criteria)) doc-meta)
+                          (vec (-> ready*
+                                   (query/hide-deferred deferred-status criteria)
+                                   (query/filter-tickets criteria)))
+                          doc-meta)
           cap          (prime-cap limit)
           ready-shown  (vec (take cap ready-filtered))
           ready-total  (count ready-filtered)
@@ -1886,7 +2077,8 @@
                                            :prefix        prefix
                                            :name          project-name
                                            :live-count    live-cnt
-                                           :archive-count archive-cnt}
+                                           :archive-count archive-cnt
+                                           :deferred-count deferred-cnt}
                         :in-progress      in-progress*
                         :ready-to-close   ready-to-close*
                         :ready            ready-shown
@@ -1981,8 +2173,8 @@
    `:types`, and `:default-doc-type` a default like `:default-type`."
   [{:keys [project-root prefix project-name config-present? cwd tickets-dir
            default-type default-priority default-mode
-           statuses terminal-statuses active-status types modes afk-mode
-           doc-types default-doc-type docs-dir required-docs]
+           statuses terminal-statuses active-status deferred-status types
+           modes afk-mode doc-types default-doc-type docs-dir required-docs]
     :as ctx}]
   ;; `info-data` takes a raw ctx, not `resolve-ctx` output, so it derives the
   ;; corpus root itself rather than reading the key `resolve-ctx` adds.
@@ -2012,6 +2204,8 @@
                       ;; Normalize the terminal-statuses set to an ordered
                       ;; array by filtering :statuses in display order.
                       :terminal_statuses (vec (filter (set terminal-statuses) statuses))
+                      ;; nil when deferral is off, like the other unset fields.
+                      :deferred_status   deferred-status
                       :types             (vec types)
                       :modes             (vec modes)
                       :afk_mode          afk-mode
@@ -2124,6 +2318,13 @@
      " ;; neither active nor terminal renders cyan as the intake lane; any\n"
      " ;; remaining entries render uncolored.\n"
      " :statuses " (pr-str (:statuses d)) "\n"
+     "\n"
+     " ;; \"deferred\" parks tickets that are sound but not for now: `knot\n"
+     " ;; defer` moves a ticket there, and list, ready, blocked and prime\n"
+     " ;; hide it unless --status names it. Remove it to turn deferral off.\n"
+     " ;; To park tickets under another name, list that status here and\n"
+     " ;; name it with :deferred-status.\n"
+     " ;; :deferred-status \"deferred\"\n"
      "\n"
      " ;; Statuses that are terminal — files of tickets in these statuses\n"
      " ;; auto-move to <tickets-dir>/archive/.\n"

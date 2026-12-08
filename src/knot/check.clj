@@ -292,14 +292,43 @@
                        "remove the heading and re-add its content with "
                        "`knot document add`")}])))
 
+(defn- check-deferred-neighbours
+  "Per-ticket, when deferral is on: warn when a live ticket that isn't
+   deferred sits under a deferred parent, or depends on a deferred
+   ticket. ADR 0023 allows both states, and a hand edit, `start` on a
+   deferred child, `create --parent`, `update --parent` and `dep` all
+   reach them."
+  [{:keys [config status-by-id]} ticket]
+  (let [deferred  (:deferred-status config)
+        terminal? (set (:terminal-statuses config))
+        {:keys [id status parent deps]} (:frontmatter ticket)
+        deferred? #(and (some? %) (= deferred (get status-by-id %)))]
+    (when (and deferred id (not= deferred status) (not (terminal? status)))
+      (vec (concat
+            (when (deferred? parent)
+              [{:severity :warning
+                :code     :child_of_deferred
+                :ids      [id]
+                :message  (str id " is " status " under deferred parent "
+                               parent "; `knot defer " id
+                               "` parks it with its umbrella")}])
+            (for [d (when (sequential? deps) deps)
+                  :when (deferred? d)]
+              {:severity :warning
+               :code     :depends_on_deferred
+               :ids      [id]
+               :message  (str id " depends on deferred " d
+                              ", so it stays blocked until " d " is closed")}))))))
+
 (def ^:private per-ticket-validators
   "Functions of `[ctx ticket]` -> seq of issues. `ctx` carries
-   `:config` (merged) and `:all-ids` (set of every known id)."
+   `:config` (merged), `:all-ids` (set of every known id) and
+   `:status-by-id` (each known id's status)."
   [check-status check-type check-mode check-priority
    check-required-fields check-terminal-outside-archive
    check-unknown-id check-acceptance check-legacy-acceptance
    check-reserved-sections check-duplicate-sections
-   check-legacy-documents-section])
+   check-legacy-documents-section check-deferred-neighbours])
 
 (defn- per-ticket-issues
   "Run every per-ticket validator against every ticket. When `ids-filter`
@@ -462,6 +491,16 @@
   (when-let [issue (and (seq config) (config/active-status-issue config))]
     [{:severity :error
       :code     :invalid_active_status
+      :ids      []
+      :message  (:message issue)}]))
+
+(defn- deferred-status-issues
+  "Global: surface `config/deferred-status-issue` (when non-nil) as an
+   :invalid_deferred_status error issue."
+  [config]
+  (when-let [issue (and (seq config) (config/deferred-status-issue config))]
+    [{:severity :error
+      :code     :invalid_deferred_status
       :ids      []
       :message  (:message issue)}]))
 
@@ -682,11 +721,15 @@
            stranded-docs] :as input}]
   (let [tickets* (or tickets [])
         docs*    (or documents [])
-        ctx      {:config     (or config {})
-                  :all-ids    (collect-all-ids tickets*)
-                  :ids-filter ids-filter}
+        ctx      {:config       (or config {})
+                  :all-ids      (collect-all-ids tickets*)
+                  :status-by-id (into {} (map (juxt #(get-in % [:frontmatter :id])
+                                                    #(get-in % [:frontmatter :status])))
+                                      tickets*)
+                  :ids-filter   ids-filter}
         issues   (concat (cycle-issues tickets*)
                          (active-status-issues (or config {}))
+                         (deferred-status-issues (or config {}))
                          (skill-stale-issues skill (:version input version/version))
                          (stranded-docs-issues stranded-docs)
                          (per-document-issues ctx docs*)

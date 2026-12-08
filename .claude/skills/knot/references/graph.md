@@ -20,6 +20,16 @@ Empty means **unassigned** on all five commands, mirroring `update <id> --assign
 in the same call: `--assignee "" --assignee alice` is "free or alice's". `knot ready --assignee ""` is the frontier an
 agent claims from; the claim predicate is in [`lifecycle.md`](lifecycle.md).
 
+## Deferred tickets
+
+`list`, `ready`, `blocked` and prime's Ready section leave deferred tickets out unless `--status` names the deferred
+status, so `knot ready --status deferred` is the parked work that could start the moment it is undeferred. `--closure`
+and `--component` narrow the same filtered rows. Prime's header counts every deferred ticket (`deferred: N`).
+
+Hiding a row changes nothing about the graph: a deferred ticket still blocks its dependents, and the computed columns
+count it like any live ticket. **Ready** stays structural (every dep terminal), so a deferred ticket can be ready and
+deferred at once, and a ticket waiting on a deferred one sits in `blocked` with a non-zero `LVL`.
+
 ## Graph filters
 
 Three filters answer three different questions — `--parent` direct children, `--closure` everything transitively

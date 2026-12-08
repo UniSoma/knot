@@ -125,6 +125,10 @@ EOF
 any transition. In a project with custom `:statuses` — say a `review` stage between `in_progress` and `closed` —
 transition with `status` so you don't jump a stage the two shortcuts skip past. `knot info` prints the ladder.
 
+When a ticket is sound but not for now, `knot defer <id>` parks it instead of deleting it: it stays live and keeps
+blocking its dependents, but `list`, `ready`, `blocked` and `prime` hide it until `knot undefer <id>`. Deferral, its
+cascade down `:parent` and what refuses it are in [`references/lifecycle.md`](references/lifecycle.md).
+
 Always give `knot close` a `--summary`. It lands as a timestamped note and becomes the answer to "what did we ship?"
 months later; skipping it loses that for free. When a commit is what finished the ticket, add
 `--external-ref git:<full-sha>` and keep the sha out of the summary prose: the ref is a field an agent can read back
@@ -180,10 +184,10 @@ warnings and human-readable context go to stderr.
 {"schema_version": 1, "ok": true, "data": <payload>}
 ```
 
-`.data` is an array for the list-shaped commands (`list`, `ready`, `blocked`, `closed`, `link`, `unlink`) and an object
-otherwise. Failures flip to `{"ok": false, "error": {"code", "message", …}}` with no `data` slot — except `knot check`,
-whose `ok` is the project's health verdict rather than the request's outcome and so can carry both. A terminal
-transition adds `meta.archived_to`; it reports where the ticket file *is*, so an absent `meta` means the live directory.
+`.data` is an array for the list-shaped commands (`list`, `ready`, `blocked`, `closed`, `link`, `unlink`, `defer`,
+`undefer`) and an object otherwise. Failures flip to `{"ok": false, "error": {"code", "message", …}}` with no `data`
+slot — except `knot check`, whose `ok` is the project's health verdict rather than the request's outcome and so can
+carry both. A terminal transition adds `meta.archived_to`; it reports where the ticket file *is*, so an absent `meta` means the live directory.
 `tags`, `deps`, `links`, and `external_refs` are always arrays, so `jq -r '.data[].tags[]'` is safe on every ticket.
 
 ```sh

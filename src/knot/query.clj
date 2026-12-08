@@ -51,6 +51,17 @@
         (throw (ex-info (str "filter-tickets: unknown criterion key " k)
                         {:key k}))))))
 
+(defn hide-deferred
+  "Drop the tickets in `deferred-status` unless `criteria`'s `:status`
+   names it: the default views' rule for deferred tickets (ADR 0023). A
+   no-op when deferral is off (`deferred-status` nil). Preserves input
+   order."
+  [tickets deferred-status criteria]
+  (if (and deferred-status
+           (not (contains? (:status criteria) deferred-status)))
+    (remove #(= deferred-status (get-in % [:frontmatter :status])) tickets)
+    tickets))
+
 (defn filter-tickets
   "Return tickets matching every criterion in `criteria`. Composable filter
    primitive shared by `ls` and `ready`. `criteria` is a map from criterion

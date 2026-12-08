@@ -43,6 +43,26 @@ Skips on:
 Unlike the other two, it does not skip intake → terminal or terminal → terminal: if `closed` requires a document, every
 route into `closed` needs one.
 
+## Deferral
+
+A project turns deferral on by listing its deferred status in `:statuses` (`"deferred"` unless `:deferred-status` names
+another); `knot info` reports it, or that deferral is off. With it off, `defer` and `undefer` refuse and the views
+behave as they always did.
+
+A move into the deferred status cascades down `:parent` to every live descendant, whichever command makes it: `defer`,
+`status <id> deferred` or `update --status deferred`. A move from the deferred status back to the intake status
+(`undefer`, `reopen`, `status`, `update --status`) cascades back, and brings along a descendant that had been deferred
+on its own beforehand. `:deps` and `:links` are never followed. The cascade is refused, and nothing is written, while
+any descendant sits in the active status; `defer` and `undefer` check every id before the first write.
+
+Two moves out of the deferred status never cascade: `start`, and `close`, which the gates treat as intake → terminal,
+so the acceptance gate skips it. A child started this way, a hand edit, `create --parent` under a deferred umbrella and
+`dep` onto a deferred ticket can all leave a live ticket that isn't deferred next to one that is; `knot check` warns
+about both shapes (`child_of_deferred`, `depends_on_deferred`) instead of refusing them.
+
+A deferred ticket is still live. It blocks its dependents, holds its umbrella open under the open-children gate, and
+counts in `LEV`, `LVL`, `CPL` and `CC`. Only the default views change; see [`graph.md`](graph.md).
+
 ## `--force` and the `--summary` asymmetry
 
 - **Close**: `--force --summary "<reason>"` is a required pair — `--force` with a blank `--summary` exits

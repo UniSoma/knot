@@ -15,7 +15,7 @@
              :name "Sample"
              :prefix "smp"
              :config_present true}
-   :allowed_values {:statuses ["open" "in_progress" "closed"]
+   :allowed_values {:statuses ["open" "in_progress" "deferred" "closed"]
                     :active_status "in_progress"
                     :terminal_statuses ["closed"]
                     :types ["bug" "feature" "task" "epic" "chore"]
@@ -46,7 +46,7 @@
       (is (= ["afk" "hitl"]
              (get-in props [:mode :enum]))
           "mode enum matches allowed_values.modes")
-      (is (= ["open" "in_progress" "closed"]
+      (is (= ["open" "in_progress" "deferred" "closed"]
              (get-in props [:status :enum]))
           "status enum matches allowed_values.statuses")))
 

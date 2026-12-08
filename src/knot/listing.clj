@@ -264,12 +264,13 @@
           columns))
 
 (defn rows
-  "Run the view `{:source :scope :filters :limit}` over `corpus` and return
-   its rows. `:source` is one of `:list` `:ready` `:blocked` `:closed`;
-   `:scope` may carry `:closure` seed ids with `:via` axes and/or a
-   `:component` seed id; `:filters` is a `criteria` map; `:limit` truncates
-   after filtering and sorting."
-  [corpus terminal-statuses {:keys [source scope filters limit]}]
+  "Run the view `{:source :scope :filters :limit :deferred-status}` over
+   `corpus` and return its rows. `:source` is one of `:list` `:ready`
+   `:blocked` `:closed`; `:scope` may carry `:closure` seed ids with `:via`
+   axes and/or a `:component` seed id; `:filters` is a `criteria` map;
+   `:limit` truncates after filtering and sorting. Tickets in
+   `:deferred-status` are left out unless the `:status` filter names it."
+  [corpus terminal-statuses {:keys [source scope filters limit deferred-status]}]
   (let [{:keys [start order]} (get sources source)
         _        (when-not start
                    (throw (ex-info (str "unknown view source " source) {:source source})))
@@ -277,6 +278,8 @@
         scoped   (-> base
                      (closure-filter corpus scope)
                      (component-filter corpus terminal-statuses scope))
-        visible  (query/filter-tickets scoped filters)
+        visible  (-> scoped
+                     (query/hide-deferred deferred-status filters)
+                     (query/filter-tickets filters))
         sorted   (if order (sort order visible) visible)]
     (attach-columns (apply-limit sorted limit) corpus terminal-statuses source)))

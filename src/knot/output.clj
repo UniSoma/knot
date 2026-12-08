@@ -923,14 +923,16 @@ before issuing other Knot commands.")
 
 (defn- prime-project-section
   "Render the `## Project` metadata section. Always shows prefix and
-   live/archive counts; the `name` line appears only when supplied."
-  [{:keys [prefix name live-count archive-count]}]
+   live/archive counts; the `name` line appears only when supplied, and
+   the `deferred` line only when the project has a deferred status."
+  [{:keys [prefix name live-count archive-count deferred-count]}]
   (let [name-line (when (and name (not (str/blank? name)))
                     (str "name: " name "\n"))]
     (str "## Project\n\n"
          "prefix: " (or prefix "") "\n"
          (or name-line "")
          "live: " (or live-count 0) "\n"
+         (if (some? deferred-count) (str "deferred: " deferred-count "\n") "")
          "archive: " (or archive-count 0) "\n")))
 
 (defn prime-text
@@ -1038,13 +1040,15 @@ before issuing other Knot commands.")
 (defn- jsonify-prime-project
   "Project the project metadata into a JSON-friendly map with snake_case
    keys. `:name` is omitted entirely when not provided so consumers
-   distinguish 'no name' from 'empty name'."
-  [{:keys [found? prefix name live-count archive-count]}]
+   distinguish 'no name' from 'empty name'; `:deferred_count` is omitted
+   when the project has no deferred status."
+  [{:keys [found? prefix name live-count archive-count deferred-count]}]
   (cond-> {:found       (boolean found?)
            :prefix      (or prefix "")
            :live_count  (or live-count 0)
            :archive_count (or archive-count 0)}
-    (and name (not (str/blank? name))) (assoc :name name)))
+    (and name (not (str/blank? name))) (assoc :name name)
+    (some? deferred-count)             (assoc :deferred_count deferred-count)))
 
 (defn- jsonify-recently-closed
   "Project a recently-closed entry (already in `{:id :title :closed
@@ -1117,8 +1121,8 @@ before issuing other Knot commands.")
         {:keys [default_assignee effective_create_assignee
                 default_type default_priority default_mode
                 default_doc_type]} defaults
-        {:keys [statuses active_status terminal_statuses types modes
-                afk_mode priority_range doc_types required_docs]} allowed_values
+        {:keys [statuses active_status terminal_statuses deferred_status types
+                modes afk_mode priority_range doc_types required_docs]} allowed_values
         {:keys [live_count archive_count total_count doc_count]} counts
         project-block  (str/join "\n"
                                  [(str "Knot version: "   (info-scalar knot_version))
@@ -1146,6 +1150,7 @@ before issuing other Knot commands.")
                                  [(str "Statuses: "          (info-list statuses))
                                   (str "Active status: "     (info-scalar active_status))
                                   (str "Terminal statuses: " (info-list terminal_statuses))
+                                  (str "Deferred status: "   (or deferred_status "off"))
                                   (str "Types: "             (info-list types))
                                   (str "Modes: "             (info-list modes))
                                   (str "Doc types: "         (info-list doc_types))

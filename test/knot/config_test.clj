@@ -20,7 +20,7 @@
       (is (= ".tickets" (:tickets-dir d)))
       (is (= "task" (:default-type d)))
       (is (= 2 (:default-priority d)))
-      (is (= ["open" "in_progress" "closed"] (:statuses d)))
+      (is (= ["open" "in_progress" "deferred" "closed"] (:statuses d)))
       (is (= #{"closed"} (:terminal-statuses d)))
       (is (= "in_progress" (:active-status d)))
       (is (= ["bug" "feature" "task" "epic" "chore"] (:types d)))
@@ -95,7 +95,7 @@
         (is (= "feature" (:default-type c)))
         (is (= 0 (:default-priority c)))
         (is (= ".tickets" (:tickets-dir c)) "absent key kept default")
-        (is (= ["open" "in_progress" "closed"] (:statuses c)) "absent key kept default")
+        (is (= ["open" "in_progress" "deferred" "closed"] (:statuses c)) "absent key kept default")
         (is (= ["afk" "hitl"] (:modes c)) "absent key kept default"))))
 
   (testing ":default-assignee nil round-trips through load-config"

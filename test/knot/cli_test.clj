@@ -5831,7 +5831,7 @@ Restart the daemon.
       (fs/create-dirs (fs/path tmp ".tickets"))
       (let [out (cli/info-cmd (ctx tmp) {:json? true})
             av  (get-in (cheshire/parse-string out true) [:data :allowed_values])]
-        (is (= ["open" "in_progress" "closed"] (:statuses av)))
+        (is (= ["open" "in_progress" "deferred" "closed"] (:statuses av)))
         (is (= "in_progress"                   (:active_status av)))
         (is (= ["closed"]                      (:terminal_statuses av)))
         (is (= ["bug" "feature" "task" "epic" "chore"] (:types av)))

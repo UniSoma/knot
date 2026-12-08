@@ -178,7 +178,7 @@
    "intro"      {:resource "knot/skill/SKILL.md"
                  :summary  "What knot is, and the contract between the CLI, the tickets and .knot.edn"}
    "lifecycle"  {:resource "knot/skill/references/lifecycle.md"
-                 :summary  "The acceptance, open-children and required-documents gates, and the conditional claim"}
+                 :summary  "The acceptance, open-children and required-documents gates, deferral, and the conditional claim"}
    "graph"      {:resource "knot/skill/references/graph.md"
                  :summary  "How far each listing filter reaches, and how to read the computed columns"}
    "json"       {:resource "knot/skill/references/json.md"
@@ -239,7 +239,7 @@
                   {:name :mode :desc "Filter all primer sections by mode (afk|hitl)."}
                   {:name :limit :coerce :long
                    :desc "Cap the number of ready-section tickets shown."}
-                  {:name :status   :coerce [] :desc "Filter all sections by status (repeatable)."}
+                  {:name :status   :coerce [] :desc "Filter all sections by status (repeatable). Ready hides deferred tickets unless this names the deferred status."}
                   {:name :assignee :coerce [] :desc "Filter all sections by assignee (repeatable). Pass \"\" to match unassigned tickets."}
                   {:name :tag      :coerce [] :desc "Filter all sections by tag (repeatable)."}
                   {:name :type     :coerce [] :desc "Filter all sections by type (repeatable)."}
@@ -312,7 +312,7 @@
     :flags       [{:name :json     :coerce :boolean :desc "Emit JSON instead of a table."}
                   {:name :no-color :coerce :boolean :desc "Force plain output (no ANSI). Honors NO_COLOR env var."}
                   {:name :limit    :coerce :long    :desc "Cap the number of rows."}
-                  {:name :status   :coerce [] :desc "Filter by status (repeatable)."}
+                  {:name :status   :coerce [] :desc "Filter by status (repeatable). Deferred tickets are hidden unless this names the deferred status."}
                   {:name :assignee :coerce [] :desc "Filter by assignee (repeatable). Pass \"\" to match unassigned tickets."}
                   {:name :tag      :coerce [] :desc "Filter by tag (repeatable)."}
                   {:name :type     :coerce [] :desc "Filter by type (repeatable)."}
@@ -345,6 +345,7 @@
                   {:name :force :coerce :boolean :default false
                    :desc "Bypass the acceptance, open-children and required-documents gates. When a gate fires on an active→terminal transition, --summary is required (the override leaves a record); on *→active transitions, --summary is not required. With no gate to bypass, --force is a no-op."}
                   {:name :json :coerce :boolean :desc "Emit a JSON envelope instead of the saved path."}]
+    :notes       ["A move into the deferred status, or from it back to the intake status, cascades down :parent to the live descendants and is refused while one is in the active status. See `knot help lifecycle`."]
     :examples    [{:cmd "knot status kno-01abc in_progress"
                    :note "Move a ticket into in_progress."}
                   {:cmd "knot status kno-01abc closed --force --summary \"shipping anyway\""
@@ -400,8 +401,36 @@
     :args        [{:name "id" :required true}]
     :restrict?   true
     :flags       [{:name :json :coerce :boolean :desc "Emit a JSON envelope instead of the saved path."}]
+    :notes       ["Reopening a deferred ticket undefers it, and the move cascades down :parent like `undefer`. See `knot help lifecycle`."]
     :examples    [{:cmd "knot reopen kno-01abc"
                    :note "Reopen a closed ticket."}]}
+
+   :defer
+   {:group       :lifecycle
+    :description "Park tickets that are sound but not for now in the deferred status."
+    :args        [{:name "id" :required true} {:name "ids" :variadic true}]
+    :restrict?   true
+    :flags       [{:name :summary :desc "Why the tickets are deferred, recorded as a note on each."}
+                  {:name :json :coerce :boolean :desc "Emit a JSON envelope (array of the named tickets) instead of saved paths."}]
+    :notes       ["Deferring an umbrella defers every live descendant down :parent, never through :deps or :links."
+                  "The move is refused, and nothing is written, while any descendant is in the active status. Every id is checked before the first write."
+                  "A deferred ticket stays live. What it still does, and which views hide it: `knot help lifecycle`."
+                  "Refused with invalid_argument when the project has no deferred status; add \"deferred\" to :statuses in .knot.edn to turn deferral on. `knot info` reports it."]
+    :examples    [{:cmd "knot defer kno-01abc --summary \"after the 1.0 release\""
+                   :note "Park a ticket and record why."}
+                  {:cmd "knot list --status deferred"
+                   :note "Show the deferred tickets the default views hide."}]}
+
+   :undefer
+   {:group       :lifecycle
+    :description "Move deferred tickets back to the intake status."
+    :args        [{:name "id" :required true} {:name "ids" :variadic true}]
+    :restrict?   true
+    :flags       [{:name :json :coerce :boolean :desc "Emit a JSON envelope (array of the named tickets) instead of saved paths."}]
+    :notes       ["Undeferring an umbrella brings every deferred descendant back with it, including one deferred on its own beforehand."
+                  "A ticket that isn't deferred is refused with invalid_argument, and nothing is written. To start or close a deferred ticket, use `start` or `close` directly; neither cascades."]
+    :examples    [{:cmd "knot undefer kno-01abc"
+                   :note "Bring a deferred ticket, and its deferred descendants, back to intake."}]}
 
    :delete
    {:group       :lifecycle
@@ -483,7 +512,7 @@
     :flags       [{:name :json     :coerce :boolean :desc "Emit JSON instead of a table."}
                   {:name :no-color :coerce :boolean :desc "Force plain output (no ANSI). Honors NO_COLOR env var."}
                   {:name :limit    :coerce :long    :desc "Cap the number of rows."}
-                  {:name :status   :coerce [] :desc "Filter by status (repeatable)."}
+                  {:name :status   :coerce [] :desc "Filter by status (repeatable). Deferred tickets are hidden unless this names the deferred status."}
                   {:name :assignee :coerce [] :desc "Filter by assignee (repeatable). Pass \"\" to match unassigned tickets."}
                   {:name :tag      :coerce [] :desc "Filter by tag (repeatable)."}
                   {:name :type     :coerce [] :desc "Filter by type (repeatable)."}
@@ -511,7 +540,7 @@
     :flags       [{:name :json     :coerce :boolean :desc "Emit JSON instead of a table."}
                   {:name :no-color :coerce :boolean :desc "Force plain output (no ANSI). Honors NO_COLOR env var."}
                   {:name :limit    :coerce :long    :desc "Cap the number of rows."}
-                  {:name :status   :coerce [] :desc "Filter by status (repeatable)."}
+                  {:name :status   :coerce [] :desc "Filter by status (repeatable). Deferred tickets are hidden unless this names the deferred status."}
                   {:name :assignee :coerce [] :desc "Filter by assignee (repeatable). Pass \"\" to match unassigned tickets."}
                   {:name :tag      :coerce [] :desc "Filter by tag (repeatable)."}
                   {:name :type     :coerce [] :desc "Filter by type (repeatable)."}
@@ -643,7 +672,8 @@
     :notes       ["--if-unassigned is the same conditional claim `knot start` offers: the assignee is read before any write, and a losing claim drops every other flag in the call."
                   "--ac and --remove-ac read an all-digits value as a 1-based ordinal into the acceptance list, the number `knot show` prints beside each criterion; anything else is an exact title. No prefix matching."
                   "Ordinals resolve against the list as it stands at that step of the apply order (add -> flip and retitle -> remove), so --add-ac \"new\" --ac <last> --done flips the criterion just added."
-                  "A criterion whose title is all digits is reachable only by its own ordinal — the ordinal reading wins. Retitle it with --ac <n> --retitle to address it by name."]
+                  "A criterion whose title is all digits is reachable only by its own ordinal — the ordinal reading wins. Retitle it with --ac <n> --retitle to address it by name."
+                  "--status into the deferred status, or from it back to the intake status, cascades down :parent to the live descendants and is refused while one is in the active status. See `knot help lifecycle`."]
     :examples    [{:cmd "knot update kno-01abc --priority 0 --tags p0,auth"
                    :note "Bump priority and replace the tag list."}
                   {:cmd "knot update kno-01abc --assignee agent-1 --if-unassigned"
@@ -875,7 +905,7 @@
    (e.g. `:dep/tree`) are intentionally absent — they render indented
    beneath their parent via the parent's `:subcommands` field."
   [:init :prime :info :check :schema :skill
-   :create :start :status :close :reopen :delete
+   :create :start :status :close :reopen :defer :undefer :delete
    :dep :undep :link :unlink
    :list :show :ready :blocked :closed
    :add-note :edit :update

@@ -8,7 +8,7 @@
   {:tickets-dir       ".tickets"
    :default-type      "task"
    :default-priority  2
-   :statuses          ["open" "in_progress" "closed"]
+   :statuses          ["open" "in_progress" "deferred" "closed"]
    :terminal-statuses #{"closed"}
    :active-status     "in_progress"
    :types             ["bug" "feature" "task" "epic" "chore"]
@@ -27,11 +27,22 @@
    ;; by default: a gate nobody asked for is a gate that fires by surprise.
    :required-docs     {}})
 
+(defn with-deferred-status
+  "Settle `:deferred-status` in a merged config. A non-nil value is the
+   user's explicit choice and stays as it is. Otherwise the deferred
+   status is \"deferred\" when `:statuses` lists it, and nil (deferral
+   off) when it doesn't (ADR 0023)."
+  [cfg]
+  (if (some? (:deferred-status cfg))
+    cfg
+    (assoc cfg :deferred-status
+           (when (some #{"deferred"} (:statuses cfg)) "deferred"))))
+
 (defn defaults
   "Return the v0 schema defaults. `load-config` merges `.knot.edn`
    overrides on top of these."
   []
-  default-config)
+  (with-deferred-status default-config))
 
 (defn- has-marker?
   "True when `dir` contains `.knot.edn` or `<tickets-dir>/`."
@@ -70,7 +81,7 @@
   #{:tickets-dir :prefix :project-name :default-assignee :default-type
     :default-priority :statuses :terminal-statuses :active-status
     :types :modes :default-mode :afk-mode :skill-dir
-    :doc-types :default-doc-type :docs-dir :required-docs})
+    :doc-types :default-doc-type :docs-dir :required-docs :deferred-status})
 
 (defn- warn! [msg]
   (binding [*out* *err*] (println msg)))
@@ -99,6 +110,43 @@
                    " and not in :terminal-statuses "
                    (pr-str terminal-statuses)
                    " — set :active-status explicitly when customizing :statuses")}))
+
+(defn first-intake-status
+  "Return the first status from `statuses` that is not the active
+   status, the deferred status or in `terminal-statuses`: the project's
+   intake lane that `knot create`, `knot reopen` and `knot undefer`
+   target. Returns nil when no such status exists in `statuses`."
+  [statuses active-status terminal-statuses deferred-status]
+  (first (remove (some-fn (set terminal-statuses) #{active-status}
+                          #{deferred-status})
+                 statuses)))
+
+(defn deferred-status-issue
+  "Return nil when deferral is off (`:deferred-status` nil) or the
+   deferred status is a valid choice given `:statuses`,
+   `:terminal-statuses` and `:active-status`; else
+   `{:code :invalid_deferred_status :message <s>}`. The deferred status
+   must be listed in `:statuses` and can't be terminal, the active status
+   or the first status that is neither active nor terminal: that one is
+   the intake status, which deferral would otherwise displace. Used by
+   `validate!` and by `knot.check`, like `active-status-issue`."
+  [{:keys [statuses terminal-statuses active-status deferred-status]}]
+  (when (some? deferred-status)
+    (let [terminal? (set terminal-statuses)
+          intake    (first-intake-status statuses active-status
+                                         terminal-statuses nil)]
+      (when-not (and (non-blank-string? deferred-status)
+                     ((set statuses) deferred-status)
+                     (not (terminal? deferred-status))
+                     (not= active-status deferred-status)
+                     (not= intake deferred-status))
+        {:code    :invalid_deferred_status
+         :message (str ".knot.edn :deferred-status " (pr-str deferred-status)
+                       " must be one of :statuses " (pr-str (vec statuses))
+                       " and can't be terminal, the active status "
+                       (pr-str active-status) ", or the first status that is"
+                       " neither (" (pr-str intake) "): list the intake"
+                       " status before it")}))))
 
 (defn validate!
   "Throw with a clear message when any value in `merged` (defaults + user
@@ -129,6 +177,10 @@
                       {:active-status     active-status
                        :statuses          statuses
                        :terminal-statuses terminal-statuses})))
+    (when-let [issue (deferred-status-issue merged)]
+      (throw (ex-info (:message issue)
+                      {:deferred-status (:deferred-status merged)
+                       :statuses        statuses})))
     (when-not (list-of-non-blank-strings? types)
       (throw (ex-info ".knot.edn :types must be a non-empty list of strings" {})))
     (when-not ((set types) default-type)
@@ -215,7 +267,10 @@
 (defn load-config
   "Read `<root>/.knot.edn` (when present), validate, and merge on top of
    `defaults`. Unknown keys are dropped with a stderr warning. Invalid
-   values throw with a clear message. Returns the merged map."
+   values throw with a clear message. Returns the merged map.
+   `:deferred-status`, when the file doesn't set it, is settled against
+   the merged `:statuses` (`with-deferred-status`), so a file whose
+   `:statuses` omits \"deferred\" turns deferral off."
   [root]
   (let [path (fs/path root ".knot.edn")
         defs (defaults)]
@@ -232,7 +287,9 @@
         (when (seq unknown)
           (warn! (str "knot: ignoring unknown .knot.edn keys: "
                       (str/join ", " (map name unknown)))))
-        (let [merged (validate! (merge defs (select-keys raw known-keys)))]
+        (let [merged (validate! (with-deferred-status
+                                 (merge (dissoc defs :deferred-status)
+                                        (select-keys raw known-keys))))]
           (docs-dir-inside! root (:tickets-dir merged) (:docs-dir merged))
           merged)))))
 
