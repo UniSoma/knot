@@ -407,18 +407,19 @@
         (is (= ids (mapv #(get-in % [:frontmatter :id])
                          (store/load-all tmp ".tickets")))))))
 
-  (testing "a corrupt ticket file throws what ticket/parse throws on its text"
+  (testing "an unparseable ticket file is left out, with one stderr warning naming it"
     (with-tmp tmp
-      (doseq [id (map #(format "kno-%04d" %) (range 300))]
-        (store/save! tmp ".tickets" id "" (mk-ticket id "open") save-opts))
-      (let [text     "---\nid: [unclosed\ntitle: : :\n---\nbody\n"
-            _        (spit (str (fs/path tmp ".tickets" "kno-0150.md")) text)
-            expected (try (ticket/parse text) nil (catch Throwable e e))
-            actual   (try (store/load-all tmp ".tickets") nil (catch Throwable e e))]
-        (is (some? expected))
-        (is (= (class expected) (class actual)))
-        (is (= (ex-message expected) (ex-message actual)))
-        (is (= (ex-data expected) (ex-data actual)))))))
+      (let [ids (mapv #(format "kno-%04d" %) (range 300))]
+        (doseq [id ids]
+          (store/save! tmp ".tickets" id "" (mk-ticket id "open") save-opts))
+        (spit (str (fs/path tmp ".tickets" "kno-0150.md"))
+              "---\nid: [unclosed\ntitle: : :\n---\nbody\n")
+        (let [err    (java.io.StringWriter.)
+              loaded (binding [*err* err] (store/load-all tmp ".tickets"))]
+          (is (= (remove #{"kno-0150"} ids)
+                 (mapv #(get-in % [:frontmatter :id]) loaded)))
+          (is (= 1 (count (filter #(str/includes? % "kno-0150.md")
+                                  (str/split-lines (str err)))))))))))
 
 (deftest load-one-finds-archived-test
   (testing "load-one resolves an id whose file lives under archive/"

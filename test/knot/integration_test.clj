@@ -1694,6 +1694,92 @@
           (is (false? (get-in data [:project :found])))
           (is (not (contains? (:project data) :parse_errors))))))))
 
+(deftest unparseable-ticket-skipped-end-to-end-test
+  ;; One unparseable ticket file must not take down commands about other
+  ;; tickets: they skip it, warn once naming it when they read it, and
+  ;; print what they would print with the file removed.
+  ;; Each command runs in two copies of one project, the second without
+  ;; the bad file, and the stdouts are compared with each root masked.
+  (let [bad-text "---\nid: kno-01zzzzzzzzzz\ntitle: [broken\n---\nbody\n"
+        seed!    (fn [tmp bad-name]
+                   (run-knot tmp "init" "--prefix" "kno")
+                   (let [ids (mapv #(id-of-create (:out (run-knot tmp "create" %)))
+                                   ["Alpha" "Beta" "Gamma"])
+                         clean (fs/path tmp "clean")
+                         dirty (fs/path tmp "dirty")]
+                     (fs/create-dirs clean)
+                     (fs/copy-tree (fs/path tmp ".tickets") (fs/path clean ".tickets"))
+                     (fs/copy (fs/path tmp ".knot.edn") (fs/path clean ".knot.edn"))
+                     (fs/copy-tree clean dirty)
+                     (spit (str (fs/path dirty ".tickets" bad-name)) bad-text)
+                     {:ids ids :clean (str clean) :dirty (str dirty)}))
+        warnings (fn [err bad-name]
+                   (filter #(and (str/includes? % "unparseable") (str/includes? % bad-name))
+                           (str/split-lines err)))
+        compare! (fn [{:keys [clean dirty]} bad-name expect-warning? args]
+                   (let [c (apply run-knot clean args)
+                         d (apply run-knot dirty args)
+                         label (str/join " " args)]
+                     (is (= (:exit c) (:exit d)) (str label " err=" (:err d)))
+                     (is (= (str/replace (:out c) clean "<root>")
+                            (str/replace (:out d) dirty "<root>"))
+                         label)
+                     (when expect-warning?
+                       (is (= 1 (count (warnings (:err d) bad-name)))
+                           (str label " err=" (:err d))))))]
+    (testing "a file named for an id: commands skip it, and each that reads the corpus warns once"
+      (with-tmp tmp
+        (let [bad "kno-01zzzzzzzzzz--broken.md"
+              {[a b c] :ids :as p} (seed! tmp bad)]
+          (doseq [args [["ls"] ["ls" "--json"] ["ready"] ["ready" "--json"]
+                        ["blocked"] ["closed"] ["show" a] ["show" a "--json"]
+                        ["dep" "tree" a] ["dep" "tree" a "--json"]
+                        ["dep" a b] ["undep" a b]
+                        ["start" a] ["status" a "open"] ["close" a] ["reopen" a]
+                        ["defer" a] ["update" a "--status" "open"]
+                        ["delete" c]]]
+            (compare! p bad (not= "undep" (first args)) args)))))
+
+    (testing "a file not named for an id: commands that resolve an id skip it and warn once"
+      (with-tmp tmp
+        (let [bad "broken.md"
+              {[a b] :ids :as p} (seed! tmp bad)]
+          (doseq [args [["show" a] ["update" a "--add-tag" "x"] ["add-note" a "hi"]
+                        ["link" a b] ["unlink" a b]]]
+            (compare! p bad true args)))))
+
+    (testing "a command naming the unparseable ticket itself still fails"
+      (with-tmp tmp
+        (let [{:keys [dirty]} (seed! tmp "kno-01zzzzzzzzzz--broken.md")]
+          (doseq [input ["kno-01zzzzzzzzzz" "01zzzz"]]
+            (is (= 1 (:exit (run-knot dirty "show" input))) input))))
+      (with-tmp tmp
+        (let [{:keys [dirty]} (seed! tmp "broken.md")]
+          (is (= 1 (:exit (run-knot dirty "show" "kno-01zzzzzzzzzz")))
+              "a file not named for an id: its id resolves to nothing"))))
+
+    (testing "check and prime keep their reports and print no skip warning"
+      (with-tmp tmp
+        (let [bad "kno-01zzzzzzzzzz--broken.md"
+              {:keys [dirty]} (seed! tmp bad)
+              chk   (run-knot dirty "check" "--json")
+              prime (run-knot dirty "prime" "--json")]
+          (is (= 1 (:exit chk)))
+          (is (some #(= "frontmatter_parse_error" (:code %))
+                    (get-in (json/parse-string (str/trim (:out chk)) true) [:data :issues])))
+          (is (empty? (warnings (:err chk) bad)) (:err chk))
+          (is (zero? (:exit prime)) (:err prime))
+          (is (= 1 (count (get-in (json/parse-string (str/trim (:out prime)) true)
+                                  [:data :project :parse_errors]))))
+          (is (empty? (warnings (:err prime) bad)) (:err prime)))))
+
+    (testing "prime --parent resolving past a file not named for an id prints no skip warning"
+      (with-tmp tmp
+        (let [{[a] :ids :keys [dirty]} (seed! tmp "broken.md")
+              prime (run-knot dirty "prime" "--parent" a)]
+          (is (zero? (:exit prime)))
+          (is (empty? (warnings (:err prime) "broken.md")) (:err prime)))))))
+
 (deftest prime-parent-filter-end-to-end-test
   (testing "prime --parent scopes the primer to the direct children of the resolved id"
     (with-tmp tmp

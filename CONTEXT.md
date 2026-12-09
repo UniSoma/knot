@@ -111,7 +111,7 @@ A ticket's status *determines* which directory holds its file: terminal statuses
 _Avoid_: "archiving" / "un-archiving" as actions a command performs (they are consequences of a status change — say "closing" or "reopening"); "archived" as a status value (the status is terminal, e.g. `closed`; archived describes where the file sits); treating the archive as immutable history (it is an ordinary directory — `reopen`, `add-note`, `update`, and `delete --cascade` all write into it); a path as a way to name a ticket (no command takes one — say "the id" when you mean the address, "the path" only when you mean the file's location); "duplicate ticket" (say "duplicate id").
 
 **Unparseable ticket file**:
-a file in the tickets directory whose frontmatter does not parse. `knot check` reports it as `frontmatter_parse_error`. `knot prime` leaves it out of every count and section and names it under `## Unparseable tickets`, or in `project.parse_errors` under `--json`. Other commands still fail on it (kno-01m9bqhg82f2).
+a file in the tickets directory whose frontmatter does not parse. `knot check` reports it as `frontmatter_parse_error`. `knot prime` leaves it out of every count and section and names it under `## Unparseable tickets`, or in `project.parse_errors` under `--json`. Every other command that meets it skips it and prints one stderr warning naming the file; a command whose id resolves to it still fails.
 
 ### Ticket body
 

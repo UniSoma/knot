@@ -1394,28 +1394,29 @@
    holds `--json`, read before any parsing that can throw."
   [argv]
   (let [json? (boolean (some #{"--json"} argv))
-        out (try
-              (let [{:keys [value-opts argv]} (extract-value-flags
-                                               argv
-                                               (get help/registry :prime))
-                    {:keys [opts]}            (bcli/parse-args argv (spec :prime))
-                    opts                      (merge opts value-opts)
-                    _            (validate-priority-filter! opts)
-                    ctx          (discover-ctx)
-                    opts         (cond-> opts
-                                   (seq (:parent opts))
-                                   (assoc :parent (resolve-ids ctx (:parent opts))))
-                    filter-opts  (dissoc (filter-opts-from-cli opts) :mode)]
-                (cli/prime-cmd ctx
-                               (merge filter-opts
-                                      {:json? (boolean (:json opts))
-                                       :mode  (:mode opts)
-                                       :limit (:limit opts)})))
-              (catch Exception _
-                ;; Argument-parsing or unexpected failure: degrade to a
-                ;; no-project primer rather than exit non-zero. SessionStart
-                ;; safety is the contract — never break the agent's session.
-                (cli/prime-cmd {:project-found? false} {:json? json?})))]
+        out (binding [store/*warn-unparseable?* false]
+              (try
+                (let [{:keys [value-opts argv]} (extract-value-flags
+                                                 argv
+                                                 (get help/registry :prime))
+                      {:keys [opts]}            (bcli/parse-args argv (spec :prime))
+                      opts                      (merge opts value-opts)
+                      _            (validate-priority-filter! opts)
+                      ctx          (discover-ctx)
+                      opts         (cond-> opts
+                                     (seq (:parent opts))
+                                     (assoc :parent (resolve-ids ctx (:parent opts))))
+                      filter-opts  (dissoc (filter-opts-from-cli opts) :mode)]
+                  (cli/prime-cmd ctx
+                                 (merge filter-opts
+                                        {:json? (boolean (:json opts))
+                                         :mode  (:mode opts)
+                                         :limit (:limit opts)})))
+                (catch Exception _
+                  ;; Argument-parsing or unexpected failure: degrade to a
+                  ;; no-project primer rather than exit non-zero. SessionStart
+                  ;; safety is the contract — never break the agent's session.
+                  (cli/prime-cmd {:project-found? false} {:json? json?}))))]
     (println-out out)))
 
 (defn- usage

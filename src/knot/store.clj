@@ -369,27 +369,59 @@
       (catch java.util.concurrent.ExecutionException e
         (throw (or (ex-cause e) e))))))
 
+(defn parse-file-reporting
+  "Parse the ticket file at `path` without throwing: `{:ticket t}`, or
+   `{:error {:path s :message s}}` when it does not parse."
+  [path]
+  (try {:ticket (parse-file path)}
+       (catch Exception e
+         {:error {:path    (str path)
+                  :message (or (.getMessage e) (str e))}})))
+
+(def ^:private warned-paths
+  "The unparseable files this process has already warned about."
+  (atom #{}))
+
+(def ^:dynamic *warn-unparseable?*
+  "Whether `parse-skipping` warns on stderr about each file it skips.
+   `knot prime` binds it false: it names each unparseable file in its
+   own output, so the warning would say it twice."
+  true)
+
+(defn- parse-skipping
+  "Parse each of `paths` in parallel and return the tickets that parsed,
+   in order. Unless `*warn-unparseable?*` is false, prints one stderr
+   warning per file that did not, once per process, so a command that
+   reads the corpus twice names each file once."
+  [paths]
+  (let [results (map-in-parallel parse-file-reporting paths)]
+    (when *warn-unparseable?*
+      (doseq [{:keys [path]} (keep :error results)]
+        (let [[before _] (swap-vals! warned-paths conj path)]
+          (when-not (contains? before path)
+            (binding [*out* *err*]
+              (println (str "knot: skipped unparseable ticket file " path
+                            "; run knot check for details")))))))
+    (into [] (keep :ticket) results)))
+
 (defn load-all
   "Load and parse every ticket file across both the live tickets directory
    and its `archive/` subdirectory. Returns a vector of
    `{:frontmatter ... :body ...}` maps, sorted by filename for stable
    order, or an empty vector when neither directory exists or both are
-   empty. Parses eagerly, so a corrupt file throws here."
+   empty. An unparseable ticket file is left out and warned about as
+   `parse-skipping` says."
   [project-root tickets-dir]
-  (map-in-parallel parse-file (ticket-files project-root tickets-dir)))
+  (parse-skipping (ticket-files project-root tickets-dir)))
 
 (defn load-all-reporting
-  "Load every ticket file as `load-all` does, but report a file that does
-   not parse instead of throwing. Returns
+  "Load every ticket file as `load-all` does, but report each unparseable
+   file instead of warning about it. Returns
    `{:tickets [...] :parse-errors [{:path s :message s}]}`, each vector in
    filename order."
   [project-root tickets-dir]
   (let [results (map-in-parallel
-                 (fn [path]
-                   (try {:ticket (parse-file path)}
-                        (catch Exception e
-                          {:error {:path    (str path)
-                                   :message (or (.getMessage e) (str e))}})))
+                 parse-file-reporting
                  (ticket-files project-root tickets-dir))]
     {:tickets      (into [] (keep :ticket) results)
      :parse-errors (into [] (keep :error) results)}))
@@ -477,7 +509,8 @@
    with its filename. Anything else falls back to matching the
    frontmatter `:id` of every ticket, which is canonical, so a file
    renamed to a name not shaped like an id still resolves or makes a match
-   ambiguous. A file renamed to another id-shaped name can hide from the
+   ambiguous. That scan skips an unparseable file, with a stderr warning
+   naming it. A file renamed to another id-shaped name can hide from the
    filename match; `knot check` reports it as `filename_id_mismatch`.
 
    Returns the parsed ticket map `{:frontmatter ... :body ...}` on a
@@ -488,7 +521,7 @@
   [project-root tickets-dir input]
   (let [paths (ticket-files project-root tickets-dir)]
     (or (resolve-from-filenames paths input)
-        (let [all  (map-in-parallel parse-file paths)
+        (let [all  (parse-skipping paths)
               hits (winning-layer all #(get-in % [:frontmatter :id]) input)]
           (case (count hits)
             1 (first hits)

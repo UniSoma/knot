@@ -667,16 +667,13 @@
    `{:ok? true :ticket {:frontmatter ... :body ... :path <s> :archived? <bool>}}`;
    on parse failure returns `{:ok? false :error {:path <s> :message <s>}}`."
   [path archived?]
-  (try
-    (let [parsed (ticket/parse (slurp (str path)))]
+  (let [{:keys [ticket error]} (store/parse-file-reporting path)]
+    (if error
+      {:ok? false :error error}
       {:ok?    true
-       :ticket (assoc parsed
+       :ticket (assoc ticket
                       :path      (str path)
-                      :archived? archived?)})
-    (catch Exception e
-      {:ok?   false
-       :error {:path    (str path)
-               :message (or (.getMessage e) (.toString e))}})))
+                      :archived? archived?)})))
 
 (defn- try-load-doc
   "Tolerantly load one document file. Annotates with the path and with the
