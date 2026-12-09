@@ -6,10 +6,11 @@ type: feature
 priority: 3
 mode: afk
 created: '2026-12-09T19:23:23.913865135Z'
-updated: '2026-12-09T19:42:30.493838658Z'
+updated: '2026-12-09T19:59:18.681683558Z'
 closed: '2026-12-09T19:42:30.493838658Z'
 links:
 - kno-01m9b132em60
+- kno-01m9e6744tez
 tags:
 - settled
 acceptance:
