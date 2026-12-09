@@ -8,7 +8,7 @@ What a landing in this repo runs, and the project slots the `land` and `refine` 
 bb gate
 ```
 
-It runs `clj-kondo --lint src test`, then the full `bb test` suite, and stops at the first failing step. It prints `gate: <step> failed (exit N)` and exits with that step's code. Read the exit code, not a `| tail` of the output.
+It runs `clj-kondo --lint src test`, then the full `bb test` suite, then `bb lint:elisp` and `bb test:elisp` when `git status` shows a change under `emacs/`, and stops at the first failing step. It prints `gate: <step> failed (exit N)` and exits with that step's code. Read the exit code, not a `| tail` of the output.
 
 The check that `.claude/skills/knot/` matches `resources/knot/skill/` is a test (`knot.skill-copy-test`), so the test step covers it.
 

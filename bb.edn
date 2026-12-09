@@ -87,12 +87,18 @@
      (deref (promise)))}
 
   gate
-  {:doc "Pre-commit gate: clj-kondo, then the full test suite; stops at the first failing step"
+  {:doc "Pre-commit gate: clj-kondo, then the full test suite, then lint:elisp and test:elisp when emacs/ has changes; stops at the first failing step"
    ;; The skill-copy check (.claude/skills/knot/ against resources/knot/skill/)
    ;; is knot.skill-copy-test, so the test step runs it.
    :task
-   (doseq [[step & cmd] [["lint" "clj-kondo" "--lint" "src" "test"]
-                         ["test" "bb" "test"]]]
+   (doseq [[step & cmd] (concat
+                         [["lint" "clj-kondo" "--lint" "src" "test"]
+                          ["test" "bb" "test"]]
+                         ;; Staged, unstaged or untracked changes under emacs/.
+                         (when (seq (:out (p/shell {:out :string :continue true}
+                                                   "git" "status" "--porcelain" "--" "emacs")))
+                           [["lint:elisp" "bb" "lint:elisp"]
+                            ["test:elisp" "bb" "test:elisp"]]))]
      (println (str "gate: " step))
      (let [exit (:exit (apply p/shell {:continue true} cmd))]
        (when-not (zero? exit)

@@ -5,9 +5,10 @@
 # Code paths: the gate lints src/ and test/; the suite loads src/, resources/,
 # script/ (the test runner) and test/, reads bb.edn and deps.edn, lints with
 # .clj-kondo/, and compares .claude/skills/knot/ against resources/knot/skill/.
+# A change under emacs/ adds the elisp lint and ERT steps to the gate.
 
 code=$(git diff --cached --name-only --diff-filter=ACMRD |
-  grep -E '^(src|test|script|resources|\.clj-kondo|\.claude/skills/knot)/|^(bb|deps)\.edn$')
+  grep -E '^(src|test|script|resources|emacs|\.clj-kondo|\.claude/skills/knot)/|^(bb|deps)\.edn$')
 
 if [ -z "$code" ]; then
   exit 0

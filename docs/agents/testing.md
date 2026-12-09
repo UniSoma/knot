@@ -8,7 +8,7 @@ bb test
 
 The task globs `test/**/*_test.clj` and runs every namespace it finds. To run only some, name them: `bb test knot.store-test`. Before a commit, run `bb gate` (lint, then the full suite); see [landing.md](landing.md).
 
-The Emacs client has its own ERT suite in `emacs/knot-test.el`; run `bb test:elisp` when you touch `emacs/knot.el`.
+The Emacs client has its own ERT suite in `emacs/knot-test.el`, run by `bb test:elisp`. `bb gate` runs it, after `bb lint:elisp`, whenever `git status` shows a change under `emacs/`.
 
 ## The runner is parallel
 
@@ -22,7 +22,7 @@ Two blind spots in that scan are worth knowing. It reads only `*_test.clj` files
 
 ## When the suite applies
 
-`bb gate` gates commits that touch code: `src/`, `test/`, `script/`, `resources/`, `.clj-kondo/`, `.claude/skills/knot/` (`knot.skill-copy-test` compares it with `resources/knot/skill/`), `bb.edn`, or `deps.edn`. `.githooks/pre-commit` checks the staged paths against this list; see [git-and-commits.md](git-and-commits.md#pre-commit-gate).
+`bb gate` gates commits that touch code: `src/`, `test/`, `script/`, `resources/`, `emacs/`, `.clj-kondo/`, `.claude/skills/knot/` (`knot.skill-copy-test` compares it with `resources/knot/skill/`), `bb.edn`, or `deps.edn`. `.githooks/pre-commit` checks the staged paths against this list; see [git-and-commits.md](git-and-commits.md#pre-commit-gate).
 
 Documentation-only commits ship without it. Prose carries no coverage and no lint surface, so both tools report on a diff they cannot see: markdown files outside those paths, tickets under `.tickets/`, ADRs under `docs/adr/`, `CONTEXT.md`, `AGENTS.md` / `CLAUDE.md`, and the vendored skills under `.claude/skills/` other than `knot/`. A commit that mixes prose with code follows the code half — one touched `.clj` file puts the full suite back in play.
 
