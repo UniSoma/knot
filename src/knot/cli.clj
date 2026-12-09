@@ -73,9 +73,9 @@
    that would end the section it is written into, or ends with a fence
    still open, which would swallow the sections after it. `label` names
    the offending input in the message (`--description`, `--design`,
-   `note content`). Throws `ex-info` carrying `:offending-heading` or
-   `:open-fence`, so every sectional write path can refuse before
-   touching a file."
+   `note content`, `--summary`). Throws `ex-info` carrying
+   `:offending-heading` or `:open-fence`, so every sectional write path
+   can refuse before touching a file."
   [label content]
   (when-let [heading (ticket/section-breaking-heading content)]
     (throw (ex-info (str label " contains the heading \"" heading
@@ -662,12 +662,18 @@
    (the claim, the three gates and the deferral cascade) and return the
    writes it needs as `{:full-id :ticket :cascade}`, writing nothing.
    `(:summary opts)` or `(:note opts)`, when non-blank, is appended as a
-   note."
+   note. Ahead of the gates, it refuses that note when the note fails
+   add-note's section checks or the stored body ends inside an open fence."
   [{:keys [project-root tickets-dir active-status terminal-statuses
            docs-root required-docs now] :as resolved}
    loaded {:keys [status summary force? assignee note] :as opts}]
   (guard-unassigned! loaded opts)
-  (let [full-id  (get-in loaded [:frontmatter :id])
+  (let [text     (some #(when-not (str/blank? (or % "")) (str/trim %))
+                       [summary note])
+        _        (when text
+                   (validate-section-fragment! "--summary" text)
+                   (validate-closed-fences! "the ticket body" (:body loaded)))
+        full-id  (get-in loaded [:frontmatter :id])
         source   (get-in loaded [:frontmatter :status])
         ac       (get-in loaded [:frontmatter :acceptance])
         all      (delay (store/load-all project-root tickets-dir))
@@ -722,8 +728,6 @@
                    (seq (:external-ref opts))
                    (apply-list-deltas :external_refs
                                       (:external-ref opts) nil))
-        text     (some #(when-not (str/blank? (or % "")) (str/trim %))
-                       [summary note])
         body*    (if text
                    (ticket/append-note (:body loaded) now text)
                    (:body loaded))]
@@ -1203,13 +1207,14 @@
    otherwise opens the editor via `(:editor-fn ctx-line)`. Empty/blank
    content is a no-op: no file change, returns nil. Missing id returns
    nil; ambiguous id throws. Text carrying a `#` or `##` heading outside a
-   fenced code block, or leaving a fence open, throws before any write.
-   On success returns the saved path.
+   fenced code block, or leaving a fence open, throws before any write,
+   as does non-blank text on a ticket whose body already ends inside an
+   open fence. On success returns the saved path.
 
    With `:json? true`, returns a v0.3 success-envelope JSON string
    wrapping the post-mutation ticket (including the appended note)
    under `:data` instead of the saved path. Empty-content cancellation
-   and missing-id paths still return nil — the handler emits the
+   and missing-id paths still return nil; the handler emits the
    appropriate envelope."
   [ctx opts]
   (let [{:keys [project-root tickets-dir terminal-statuses now]}
@@ -1220,6 +1225,7 @@
             content  (resolve-note-content opts ctx-line)]
         (validate-section-fragment! "note content" (some-> content str/trim))
         (when-not (str/blank? content)
+          (validate-closed-fences! "the ticket body" (:body loaded))
           (let [trimmed (str/trim content)
                 body*   (ticket/append-note (:body loaded) now trimmed)
                 ticket* (assoc loaded :body body*)
@@ -1526,7 +1532,10 @@
    the v0.3 acceptance gate fires *after* AC mutations so
    `--ac \"last\" --done --status closed` works in one shot. A
    `:status` move into the deferred status, or from it back to the
-   intake status, cascades as in `status-cmd`.
+   intake status, cascades as in `status-cmd`. A non-blank `:summary`
+   with `:status` takes add-note's section checks. On a ticket whose
+   body ends inside an open fence, `:description`, `:design` and that
+   summary without `:body` throw before any write.
    Optional frontmatter fields (`:assignee`, `:parent`, `:tags`,
    `:external_refs`) are cleared when the supplied value is blank or
    empty. Returns the saved path, or nil when no ticket matches; throws
@@ -1538,7 +1547,7 @@
    saved path. The `:updated` timestamp inside `:data` reflects the
    bump. When the resulting status is in `:terminal-statuses` the
    envelope adds `:meta {:archived_to <path>}` via `archive-meta`, the
-   same contract `status-cmd` emits — a terminal `--status` here
+   same contract `status-cmd` emits: a terminal `--status` here
    performs the identical archive routing, so it owes the identical
    report (ADR 0015)."
   [ctx opts]
@@ -1567,8 +1576,16 @@
                            "terminal status; " (:status opts)
                            " is non-terminal")
                       {:status (:status opts)})))
+    (when (and (contains? opts :status) (not (str/blank? (or (:summary opts) ""))))
+      (validate-section-fragment! "--summary" (str/trim (:summary opts))))
     (when-let [loaded (resolve-or-nil project-root tickets-dir (:id opts))]
       (guard-unassigned! loaded opts)
+      (when (or (contains? opts :description)
+                (contains? opts :design)
+                (and (contains? opts :status)
+                     (not (contains? opts :body))
+                     (not (str/blank? (or (:summary opts) "")))))
+        (validate-closed-fences! "the ticket body" (:body loaded)))
       (let [full-id  (get-in loaded [:frontmatter :id])
             source   (get-in loaded [:frontmatter :status])
             fm*      (-> (:frontmatter loaded)

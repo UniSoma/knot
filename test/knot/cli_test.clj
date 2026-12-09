@@ -7143,3 +7143,92 @@ Restart the daemon.
              (cli/update-cmd (ctx tmp)
                              {:id id :body "## Description\n\n```sh\necho\n\n## Notes\n\nx\n"})))
         (is (= before (slurp created)) "refused before any write")))))
+
+(deftest summary-section-fragment-guard-test
+  (doseq [[what summary re] [["a ## line" "done\n## Stray" #"--summary contains the heading \"## Stray\""]
+                             ["a # line" "later\n# H1" #"--summary contains the heading \"# H1\""]
+                             ["an open fence" "done\n```\nopen" #"--summary opens a code fence at \"```\""]]
+          [cmd run] [["close" #(cli/close-cmd %1 {:id %2 :summary %3})]
+                     ["status <terminal>" #(cli/status-cmd %1 {:id %2 :status "closed" :summary %3})]
+                     ["update --status <terminal>" #(cli/update-cmd %1 {:id %2 :status "closed" :summary %3})]
+                     ["defer" #(cli/defer-cmd %1 {:ids [%2] :summary %3})]]]
+    (testing (str cmd " refuses a --summary carrying " what ", before any write")
+      (with-tmp tmp
+        (let [created (cli/create-cmd (ctx tmp) {:title "T" :description "Old."})
+              id      (id-of-created created "t")
+              before  (slurp created)]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo re (run (ctx tmp) id summary)))
+          (is (= before (slurp created)) "refused before any write"))))))
+
+(defn- open-fence-ticket!
+  "Create a ticket, then leave its body ending inside an open fence, as a
+   hand edit or `knot edit` can. Returns `[path id]`."
+  [tmp]
+  (let [created (cli/create-cmd (ctx tmp) {:title "T" :description "Old."})]
+    (spit created (str (slurp created) "\n```sh\necho open\n"))
+    [created (id-of-created created "t")]))
+
+(deftest stored-open-fence-guard-test
+  (doseq [[cmd run] [["update --description" #(cli/update-cmd %1 {:id %2 :description "New."})]
+                     ["update --description \"\"" #(cli/update-cmd %1 {:id %2 :description ""})]
+                     ["update --design" #(cli/update-cmd %1 {:id %2 :design "D."})]
+                     ["add-note" #(cli/add-note-cmd %1 {:id %2 :text "a note"})]
+                     ["close --summary" #(cli/close-cmd %1 {:id %2 :summary "done"})]
+                     ["update --status <terminal> --summary"
+                      #(cli/update-cmd %1 {:id %2 :status "closed" :summary "done"})]
+                     ["defer --summary" #(cli/defer-cmd %1 {:ids [%2] :summary "later"})]]]
+    (testing (str cmd " refuses a stored body left inside an open fence, before any write")
+      (with-tmp tmp
+        (let [[path id] (open-fence-ticket! tmp)
+              before    (slurp path)]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                #"the ticket body opens a code fence at \"```sh\""
+                                (run (ctx tmp) id)))
+          (is (= before (slurp path)) "refused before any write")))))
+
+  (testing "a transition without --summary still succeeds on an open fence"
+    (with-tmp tmp
+      (let [[_ id] (open-fence-ticket! tmp)]
+        (cli/close-cmd (ctx tmp) {:id id})
+        (is (= "closed" (get-in (store/load-one tmp ".tickets" id) [:frontmatter :status]))))))
+
+  (testing "update --body still closes the fence"
+    (with-tmp tmp
+      (let [[_ id] (open-fence-ticket! tmp)]
+        (cli/update-cmd (ctx tmp) {:id id :body "## Description\n\n```sh\necho open\n```\n"})
+        (is (nil? (ticket/open-fence (:body (store/load-one tmp ".tickets" id)))))
+        (cli/add-note-cmd (ctx tmp) {:id id :text "after the fix"})
+        (is (str/includes? (:body (store/load-one tmp ".tickets" id)) "after the fix")))))
+
+  (testing "update --body with a terminal --status and --summary closes the fence in one write"
+    (with-tmp tmp
+      (let [[_ id] (open-fence-ticket! tmp)]
+        (cli/update-cmd (ctx tmp) {:id id :body "## Description\n\nfixed\n"
+                                   :status "closed" :summary "done"})
+        (let [loaded (store/load-one tmp ".tickets" id)]
+          (is (= "closed" (get-in loaded [:frontmatter :status])))
+          (is (str/includes? (:body loaded) "done"))))))
+
+  (testing "a non-terminal --status with a heading --summary still names the terminal rule"
+    (with-tmp tmp
+      (let [created (cli/create-cmd (ctx tmp) {:title "T"})
+            id      (id-of-created created "t")]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"only valid on transitions to a terminal status"
+                              (cli/update-cmd (ctx tmp) {:id id :status "in_progress" :summary "x\n## Y"}))))))
+
+  (testing "defer over several ids refuses them all when a later one holds an open fence"
+    (with-tmp tmp
+      (let [first-path (cli/create-cmd (ctx tmp) {:title "A"})
+            first-id   (id-of-created first-path "a")
+            [path id]  (open-fence-ticket! tmp)
+            before     [(slurp first-path) (slurp path)]]
+        (is (thrown? clojure.lang.ExceptionInfo
+                     (cli/defer-cmd (ctx tmp) {:ids [first-id id] :summary "later"})))
+        (is (= before [(slurp first-path) (slurp path)])))))
+
+  (testing "blank add-note content stays a no-op on an open fence"
+    (with-tmp tmp
+      (let [[path id] (open-fence-ticket! tmp)
+            before    (slurp path)]
+        (is (nil? (cli/add-note-cmd (ctx tmp) {:id id :text "   "})))
+        (is (= before (slurp path)))))))

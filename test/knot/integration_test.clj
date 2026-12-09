@@ -3868,6 +3868,77 @@
           (is (= "warning" (:severity (first hit))))
           (is (= [id] (:ids (first hit)))))))))
 
+(deftest summary-fence-guard-end-to-end-test
+  (testing "close --summary with a ## line exits 1 and writes nothing"
+    (with-tmp tmp
+      (let [{:keys [out]} (run-knot tmp "create" "T" "--description" "Old.")
+            id (id-of out "t")
+            {:keys [exit err]} (run-knot tmp "close" id "--summary" "done\n## Stray")]
+        (is (= 1 exit) (str "expected exit 1; err=" err))
+        (is (str/includes? err "--summary contains the heading \"## Stray\""))
+        (let [{shown :out} (run-knot tmp "show" id "--json")
+              data (:data (json/parse-string (str/trim shown) true))]
+          (is (= "open" (:status data)))
+          (is (= #{:description} (set (keys (:sections data)))))))))
+
+  (testing "defer --summary with an open fence refuses with invalid_argument under --json"
+    (with-tmp tmp
+      (let [{:keys [out]} (run-knot tmp "create" "T")
+            id (id-of out "t")
+            {:keys [exit out]} (run-knot tmp "defer" id "--summary" "later\n```\nopen" "--json")
+            parsed (json/parse-string (str/trim out) true)]
+        (is (= 1 exit))
+        (is (= "invalid_argument" (get-in parsed [:error :code])))
+        (is (re-find #"--summary opens a code fence" (get-in parsed [:error :message]))))))
+
+  (testing "status <terminal> --summary with a # line refuses with invalid_argument under --json"
+    (with-tmp tmp
+      (let [{:keys [out]} (run-knot tmp "create" "T")
+            id (id-of out "t")
+            {:keys [exit out]} (run-knot tmp "status" id "closed" "--summary" "done\n# H1" "--json")
+            parsed (json/parse-string (str/trim out) true)]
+        (is (= 1 exit))
+        (is (= "invalid_argument" (get-in parsed [:error :code])))))))
+
+(deftest stored-open-fence-guard-end-to-end-test
+  (let [open-fence! (fn [tmp]
+                      (let [{:keys [out]} (run-knot tmp "create" "T" "--description" "Old.")
+                            id   (id-of out "t")
+                            path (str (first (fs/glob tmp ".tickets/*.md")))]
+                        (spit path (str (slurp path) "\n```sh\necho open\n"))
+                        [id path]))]
+    (doseq [argv [["update" :id "--description" "New."]
+                  ["update" :id "--design" "D."]
+                  ["add-note" :id "a note"]
+                  ["update" :id "--status" "closed" "--summary" "done"]]]
+      (testing (str (first argv) " " (str/join " " (drop 2 argv)) " on an open fence exits 1 and writes nothing")
+        (with-tmp tmp
+          (let [[id path] (open-fence! tmp)
+                before    (slurp path)
+                {:keys [exit err]} (apply run-knot tmp (replace {:id id} argv))]
+            (is (= 1 exit) (str "expected exit 1; err=" err))
+            (is (str/includes? err "the ticket body opens a code fence at \"```sh\""))
+            (is (= before (slurp path)))))))
+
+    (doseq [argv [["add-note" :id "a note"]
+                  ["update" :id "--description" "New."]
+                  ["close" :id "--summary" "done"]]]
+      (testing (str (first argv) " --json on an open fence is an invalid_argument envelope")
+        (with-tmp tmp
+          (let [[id _] (open-fence! tmp)
+                {:keys [exit out]} (apply run-knot tmp (concat (replace {:id id} argv) ["--json"]))
+                parsed (json/parse-string (str/trim out) true)]
+            (is (= 1 exit))
+            (is (= "invalid_argument" (get-in parsed [:error :code])))))))
+
+    (testing "update --body closes the fence, after which add-note writes"
+      (with-tmp tmp
+        (let [[id _] (open-fence! tmp)
+              r1 (run-knot tmp "update" id "--body" "## Description\n\n```sh\necho open\n```\n")
+              r2 (run-knot tmp "add-note" id "after")]
+          (is (zero? (:exit r1)) (:err r1))
+          (is (zero? (:exit r2)) (:err r2)))))))
+
 (deftest reserved-section-guard-end-to-end-test
   (testing "update --body with a reserved heading exits 1, naming the field and its writer"
     (with-tmp tmp

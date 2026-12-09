@@ -278,9 +278,9 @@
   "Per-ticket warning: the body ends with a fenced code block still open.
    Every `## ` line after the opening fence is fenced content, so the
    fence swallows the sections after it and sectional writes then land
-   inside it. Most writes through knot refuse an open fence; this catches
-   `knot edit`, hand edits, merges and the `--summary` paths
-   (kno-01m9brmjn910)."
+   inside it. Every write through knot but `knot edit` refuses to leave a
+   fence open, and the sectional writes also refuse a body that already
+   ends inside one; this catches `knot edit`, hand edits and merges."
   [_ctx ticket]
   (let [{:keys [id]} (:frontmatter ticket)]
     (when id

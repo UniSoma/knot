@@ -209,6 +209,11 @@
                     :let [pad (apply str (repeat (- max-w (count topic)) \space))]]
                 (str "  " (cyan color? topic) pad "  " summary)))))
 
+(def ^:private summary-fragment-note
+  "NOTES line shared by the commands that take --summary: the summary
+   lands as a note, so it is refused where add-note text is."
+  "--summary lands inside ## Notes and is refused like add-note text when it carries a # or ## heading outside a fenced code block or leaves a fence open, or when the ticket's body already ends inside an open fence. Nothing is written; close a stored fence with knot update --body.")
+
 (def registry
   "Source of truth for every CLI command. Keys are registry IDs:
    single-word commands use a bare keyword (`:init`); two-token
@@ -346,7 +351,8 @@
                   {:name :force :coerce :boolean :default false
                    :desc "Bypass the acceptance, open-children and required-documents gates. When a gate fires on an active→terminal transition, --summary is required (the override leaves a record); on *→active transitions, --summary is not required. With no gate to bypass, --force is a no-op."}
                   {:name :json :coerce :boolean :desc "Emit a JSON envelope instead of the saved path."}]
-    :notes       ["A move into the deferred status, or from it back to the intake status, cascades down :parent to the live descendants and is refused while one is in the active status. See `knot help lifecycle`."]
+    :notes       ["A move into the deferred status, or from it back to the intake status, cascades down :parent to the live descendants and is refused while one is in the active status. See `knot help lifecycle`."
+                  summary-fragment-note]
     :examples    [{:cmd "knot status kno-01abc in_progress"
                    :note "Move a ticket into in_progress."}
                   {:cmd "knot status kno-01abc closed --force --summary \"shipping anyway\""
@@ -388,7 +394,8 @@
                   {:name :json :coerce :boolean :desc "Emit a JSON envelope (with meta.archived_to) instead of the saved path."}]
     :notes       ["--external-ref appends here, unlike `knot update --external-ref`, which replaces the whole list. The status change, the --summary note and the ref land in one write."
                   "git:<sha> is the convention for the commit that closed the ticket. knot stores the string verbatim: it does not parse it, verify the sha, or read git HEAD for you."
-                  "Re-recording a ref the ticket already carries is a no-op. Use `knot update --remove-external-ref` to take one back."]
+                  "Re-recording a ref the ticket already carries is a no-op. Use `knot update --remove-external-ref` to take one back."
+                  summary-fragment-note]
     :examples    [{:cmd "knot close kno-01abc --summary \"Shipped in v1.2\""
                    :note "Close with a summary."}
                   {:cmd "knot close kno-01abc --summary \"Shipped in v1.2\" --external-ref git:9f2c1ab"
@@ -416,7 +423,8 @@
     :notes       ["Deferring an umbrella defers every live descendant down :parent, never through :deps or :links."
                   "The move is refused, and nothing is written, while any descendant is in the active status. Every id is checked before the first write."
                   "A deferred ticket stays live. What it still does, and which views hide it: `knot help lifecycle`."
-                  "Refused with invalid_argument when the project has no deferred status; to turn deferral on, list \"deferred\" in :statuses in .knot.edn, not terminal and after the intake status, and drop any :deferred-status nil. `knot info` reports it."]
+                  "Refused with invalid_argument when the project has no deferred status; to turn deferral on, list \"deferred\" in :statuses in .knot.edn, not terminal and after the intake status, and drop any :deferred-status nil. `knot info` reports it."
+                  summary-fragment-note]
     :examples    [{:cmd "knot defer kno-01abc --summary \"after the 1.0 release\""
                    :note "Park a ticket and record why."}
                   {:cmd "knot list --status deferred"
@@ -597,7 +605,8 @@
                   {:name "text" :variadic true}]
     :restrict?   true
     :flags       [{:name :json :coerce :boolean :desc "Emit a JSON envelope (the post-mutation ticket) instead of the saved path."}]
-    :notes       ["A note lands inside the ## Notes section, which ends at the next ## line outside a fenced code block — note text carrying a # or ## heading outside a fence, or leaving a fence open, is refused. Nest headings as ### or deeper; write whole sections with knot update --body."]
+    :notes       ["A note lands inside the ## Notes section, which ends at the next ## line outside a fenced code block — note text carrying a # or ## heading outside a fence, or leaving a fence open, is refused. Nest headings as ### or deeper; write whole sections with knot update --body."
+                  "A ticket whose body already ends inside an open fence is refused the same way, before any write. Close that fence with knot update --body."]
     :examples    [{:cmd "knot add-note kno-01abc \"Tested locally\""
                    :note "Append a one-line note."}
                   {:cmd "knot add-note kno-01abc"
@@ -675,7 +684,9 @@
                   "--ac and --remove-ac read an all-digits value as a 1-based ordinal into the acceptance list, the number `knot show` prints beside each criterion; anything else is an exact title. No prefix matching."
                   "Ordinals resolve against the list as it stands at that step of the apply order (add -> flip and retitle -> remove), so --add-ac \"new\" --ac <last> --done flips the criterion just added."
                   "A criterion whose title is all digits is reachable only by its own ordinal — the ordinal reading wins. Retitle it with --ac <n> --retitle to address it by name."
-                  "--status into the deferred status, or from it back to the intake status, cascades down :parent to the live descendants and is refused while one is in the active status. See `knot help lifecycle`."]
+                  "--status into the deferred status, or from it back to the intake status, cascades down :parent to the live descendants and is refused while one is in the active status. See `knot help lifecycle`."
+                  "On a ticket whose body already ends inside an open fence, --description and --design are refused before any write: the fence swallows every section after it. Close it with --body."
+                  summary-fragment-note]
     :examples    [{:cmd "knot update kno-01abc --priority 0 --tags p0,auth"
                    :note "Bump priority and replace the tag list."}
                   {:cmd "knot update kno-01abc --assignee agent-1 --if-unassigned"
@@ -741,7 +752,7 @@
                   "filename_id_mismatch is an error: a ticket file is not named <id>--<slug>.md or <id>.md for the id in its frontmatter, usually after a hand rename. Every write to that ticket refuses until the file is renamed, and while any file is misnamed, resolving an id can read every ticket instead of one file. Rename the file to match its id."
                   "duplicate_id is an error: two or more ticket files, live or archive, hold the same id, usually from a hand copy or a merge that kept both sides; the message names every path. Writes to that id refuse until one file is left. A copy under a name for a different id does not block writes; only knot check finds it. Keep one and remove the others."
                   "duplicate_section is a warning: one body carries the same ## heading twice or more, usually from an old --description write that replaced only the first copy. Body sections concatenate rather than clobber, so nothing downstream shows the duplication. Keep one copy by hand with update --body or knot edit."
-                  "open_fence is a warning: a body ends with a fenced code block still open, usually after a hand edit or knot edit. Every ## line after the opening fence is fenced content, so the fence swallows the sections after it: later --design and add-note writes can land inside it, and --description can delete everything after it. Add the closing fence with update --body or knot edit."
+                  "open_fence is a warning: a body ends with a fenced code block still open, usually after a hand edit or knot edit. Every ## line after the opening fence is fenced content, so the fence swallows the sections after it. --description, --design, add-note and a transition's --summary refuse to write to that ticket until the fence is closed. Add the closing fence with update --body or knot edit."
                   "skill_stale is a warning: the project's installed skill (:skill-dir, else .claude/skills/knot) carries a `<!-- installed by knot <version> -->` stamp that is missing, unreadable, or differs from this CLI's version, older or newer. Run `knot skill install` and commit. A copy under ~/.claude/skills/knot is never checked here; `knot prime` flags that one."
                   "unreachable_documents is a warning: documents sit at the default <tickets-dir>/docs while .knot.edn's :docs-dir points somewhere holding none, so no command can see them. Usually a mistyped or newly set key: move the files or correct the key."
                   "legacy_documents_section is a warning: a body carries a ## Documents heading written before knot show began rendering that section from the document corpus. Remove the heading by hand and re-add its content with `knot document add`; the warning then clears."]

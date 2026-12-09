@@ -980,3 +980,13 @@
     (let [d (->> (get-in help/registry [:update :flags])
                  (some #(when (= :body (:name %)) (:desc %))))]
       (is (re-find #"fence" d)))))
+
+(deftest summary-fence-refusal-is-documented-test
+  (testing "every command taking --summary says the summary takes add-note's checks"
+    (doseq [k [:status :close :defer :update]]
+      (is (some #(str/includes? % "--summary lands inside ## Notes") (get-in help/registry [k :notes]))
+          (str k " notes"))))
+  (testing "add-note and update name the stored open-fence refusal"
+    (doseq [k [:add-note :update]]
+      (is (some #(str/includes? % "already ends inside an open fence") (get-in help/registry [k :notes]))
+          (str k " notes")))))
