@@ -6,7 +6,7 @@ type: bug
 priority: 2
 mode: afk
 created: '2026-12-08T19:07:57.040009886Z'
-updated: '2026-12-08T21:43:33.367015381Z'
+updated: '2026-12-09T01:25:56.497490192Z'
 closed: '2026-12-08T21:43:33.367015381Z'
 tags:
 - check
@@ -165,3 +165,7 @@ Correction to the amendment note above: undefer and unlink also route the refusa
 **2026-12-08T21:43:33.367015381Z**
 
 Every ticket write now locates its file through store/ticket-file and refuses, writing nothing, when the file holding the id is not named for it (pointing at the rename) or when more than one file holds the id; load-one, edit and delete use the same locator, and save!'s sweep that deleted extra copies is gone. knot check reports duplicate_id (error, live and archive, every path in the message), and show's ambiguous-id message names a duplicated id once. A copy named for a different knot id beside the correctly named file is seen only by knot check. Surfaces: check --help notes, json.md check-code and invalid_argument rows, skill copy regenerated, CHANGELOG.
+
+**2026-12-09T01:25:56.497490192Z**
+
+The user accepted the amendments noted on this ticket ("21. (a)", user, 2026-12-08): the read-every-file lookup for id-shaped renames (the locator parses every ticket file before answering nil when no file named for the id holds it) and load-one's refusal through the same locator; and add-note, dep, delete and edit keeping their existing --json error handling instead of invalid_argument.
