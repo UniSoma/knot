@@ -5237,6 +5237,22 @@ Restart the daemon.
         (is (str/includes? out "knot init")
             "preamble references `knot init` so the agent can bootstrap")))))
 
+(deftest prime-cmd-config-error-test
+  (testing "with :config-error, prime-cmd reads no tickets and reports the message"
+    (with-tmp tmp
+      (cli/create-cmd (ctx tmp) {:title "Hidden ticket"})
+      (let [err-ctx {:project-found? true :project-root (str tmp) :config-error "bad key :x"}
+            text    (cli/prime-cmd err-ctx {})
+            project (get-in (cheshire/parse-string (cli/prime-cmd err-ctx {:json? true}) true)
+                            [:data :project])]
+        (is (str/includes? text "bad key :x"))
+        (is (not (str/includes? text "Hidden ticket")))
+        (is (not (str/includes? text "knot init")))
+        (is (true? (:found project)))
+        (is (= "bad key :x" (:config_error project)))
+        (is (= 0 (:live_count project)))
+        (is (not (contains? project :parse_errors)))))))
+
 (deftest prime-cmd-json-test
   (testing "with :json? true, prime-cmd emits a v0.3 success-envelope JSON string"
     (with-tmp tmp

@@ -1710,6 +1710,31 @@
       (is (str/includes? out "knot init")
           "preamble references `knot init` so the agent knows how to bootstrap"))))
 
+(deftest prime-config-error-test
+  (let [data {:project {:found? true :config-error "bad key :x"}
+              :in-progress []
+              :ready []
+              :ready-truncated? false
+              :ready-remaining 0}]
+    (testing "text: the preamble names the load error and points at knot check, not knot init"
+      (let [out (output/prime-text data)]
+        (is (str/includes? out ".knot.edn failed to load"))
+        (is (str/includes? out "bad key :x"))
+        (is (str/includes? out "knot check"))
+        (is (not (str/includes? out "knot init")))))
+    (testing "json: config_error is set, found is true and parse_errors is absent"
+      (let [project (get-in (json/parse-string (output/prime-json data) true)
+                            [:data :project])]
+        (is (true? (:found project)))
+        (is (= "bad key :x" (:config_error project)))
+        (is (not (contains? project :parse_errors)))))
+    (testing "json: the no-project shape carries no config_error"
+      (is (not (contains? (get-in (json/parse-string
+                                   (output/prime-json (assoc data :project {:found? false}))
+                                   true)
+                                  [:data :project])
+                          :config_error))))))
+
 (deftest prime-text-directive-opening-test
   (testing "first non-blank line is a directive about using `knot`, not a description"
     (let [out (output/prime-text sample-prime-data)

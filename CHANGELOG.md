@@ -37,6 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **`knot prime` reports a `.knot.edn` that fails to load instead of telling the agent to run `knot init`.** It still exits 0; the primer gives the loader's message and points at `knot check`. Under `--json`, `project.found` is `true` and the new `project.config_error` holds the message, with `live_count` and `archive_count` at 0 and no `parse_errors`.
 - **`knot document add` and `knot document replace` keep `#` lines written in the editor.** The editor read every line starting with `#` outside a code fence as a comment, as the add-note editor does, so a `# Heading` or `## Section` never reached the document. It now removes only the two header lines it writes, when left unchanged, and the blank line after them; the rest of the file is the body, as with a text argument or stdin.
 - **`knot migrate-ac` keeps the acceptance criteria a ticket already has in frontmatter.** It used to replace them with the legacy `## Acceptance Criteria` list and strip that section, so the frontmatter criteria were lost while the run reported the ticket as migrated, exit 0. The legacy items now go after the existing criteria; one whose title a frontmatter criterion already carries is skipped, and that criterion keeps its done state.
 

@@ -775,6 +775,13 @@ Don't pick up `hitl` tickets — those need a human in the loop. The `mode` fiel
 in the project root to create a `.knot.edn` config and `.tickets/` directory
 before issuing other Knot commands.")
 
+(defn- prime-preamble-config-error
+  "Return the preamble for a project whose `.knot.edn` failed to load."
+  [message]
+  (str "Knot found a project here, but its .knot.edn failed to load:\n\n"
+       message "\n\n"
+       "Run `knot check` to see the error, fix .knot.edn, then run `knot prime` again."))
+
 (def ^:private prime-in-progress-nudge-hitl
   "Resume here if the user picks up mid-stream.")
 
@@ -952,7 +959,8 @@ before issuing other Knot commands.")
 
 (defn prime-text
   "Render the directive markdown primer for the `prime` command:
-     1. Directive preamble (or `knot init` directive when no project found)
+     1. Directive preamble (or `knot init` directive when no project found,
+        or the load error when `.knot.edn` failed to load)
      2. `## Project` metadata, then `## Unparseable tickets` naming each
         ticket file that did not parse (omitted when every file parsed)
      3. `## In Progress` ticket lines (omitted entirely when no tickets are
@@ -972,7 +980,8 @@ before issuing other Knot commands.")
   [{:keys [project in-progress ready-to-close ready ready-truncated? ready-remaining
            recently-closed mode afk-mode skill-installed? skill-notice]
     :or {afk-mode (:afk-mode (config/defaults))}}]
-  (let [found? (:found? project)
+  (let [config-error (:config-error project)
+        found?       (and (:found? project) (not config-error))
         ;; Coerce mode through name+lower-case+trim so keywords (`:afk`),
         ;; uppercase (`"AFK"`), and stray whitespace all reach the same
         ;; preamble. Stringly-typed dispatch is a future trap otherwise.
@@ -982,6 +991,7 @@ before issuing other Knot commands.")
         afk-norm  (normalize afk-mode)
         afk?  (and (some? afk-norm) (= mode-norm afk-norm))
         preamble (cond
+                   config-error (prime-preamble-config-error config-error)
                    (not found?) prime-preamble-no-project
                    afk?         (str prime-preamble-afk "\n\n"
                                      (prime-pointer prime-pointer-branches-afk
@@ -1056,19 +1066,21 @@ before issuing other Knot commands.")
 
 (defn- jsonify-prime-project
   "Project the project metadata into a JSON-friendly map with snake_case
-   keys. `:name` is omitted entirely when not provided so consumers
-   distinguish 'no name' from 'empty name'; `:deferred_count` is omitted
+   keys. `:name` is omitted when not provided or blank; `:deferred_count` is omitted
    when the project has no deferred status. `:parse_errors` lists each
    ticket file that did not parse as `{:path :message}`; it is present
-   whenever the project was found."
-  [{:keys [found? prefix name live-count archive-count deferred-count parse-errors]}]
+   whenever the project was found and its config loaded. `:config_error`
+   carries the message of a `.knot.edn` that failed to load."
+  [{:keys [found? prefix name live-count archive-count deferred-count parse-errors
+           config-error]}]
   (cond-> {:found       (boolean found?)
            :prefix      (or prefix "")
            :live_count  (or live-count 0)
            :archive_count (or archive-count 0)}
     (and name (not (str/blank? name))) (assoc :name name)
     (some? deferred-count)             (assoc :deferred_count deferred-count)
-    found?                             (assoc :parse_errors (mapv (fn [{:keys [path message]}]
+    config-error                       (assoc :config_error config-error)
+    (and found? (not config-error))    (assoc :parse_errors (mapv (fn [{:keys [path message]}]
                                                                     {:path    (fs/unixify path)
                                                                      :message message})
                                                                   parse-errors))))

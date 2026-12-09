@@ -1434,12 +1434,13 @@
             (flush)))))))
 
 (defn- prime-handler
-  "Run `knot prime`. Always exits 0, including in directories with no
-   Knot project — the renderer emits a fallback preamble pointing at
-   `knot init`. Argument-parsing errors — and an unresolvable `--parent`
-   — fall back to a minimal primer so the command stays safe to wire
-   into a global SessionStart hook. That fallback is JSON whenever argv
-   holds `--json`, read before any parsing that can throw."
+  "Run `knot prime`. Always exits 0. In a directory with no Knot project
+   the renderer emits a fallback preamble pointing at `knot init`; in a
+   project whose `.knot.edn` fails to load the preamble gives the
+   loader's message instead. Argument-parsing errors, and an unresolvable
+   `--parent`, fall back to a minimal primer so the command stays safe to
+   wire into a global SessionStart hook. That fallback is JSON whenever
+   argv holds `--json`, read before any parsing that can throw."
   [argv]
   (let [json? (boolean (some #{"--json"} argv))
         out (binding [store/*warn-unparseable?* false]
@@ -1450,9 +1451,17 @@
                       {:keys [opts]}            (bcli/parse-args argv (spec :prime))
                       opts                      (merge opts value-opts)
                       _            (validate-priority-filter! opts)
-                      ctx          (discover-ctx)
+                      ctx          (try (discover-ctx)
+                                        ;; discover-ctx throws only from loading
+                                        ;; .knot.edn, after the walk-up found a
+                                        ;; marker, so the project counts as found.
+                                        (catch Exception e
+                                          {:project-found? true
+                                           :project-root   (config/find-project-root
+                                                            (str (fs/canonicalize (fs/cwd))))
+                                           :config-error   (.getMessage e)}))
                       opts         (cond-> opts
-                                     (seq (:parent opts))
+                                     (and (seq (:parent opts)) (not (:config-error ctx)))
                                      (assoc :parent (resolve-ids ctx (:parent opts))))
                       filter-opts  (dissoc (filter-opts-from-cli opts) :mode)]
                   (cli/prime-cmd ctx

@@ -1694,6 +1694,47 @@
           (is (false? (get-in data [:project :found])))
           (is (not (contains? (:project data) :parse_errors))))))))
 
+(deftest prime-config-error-end-to-end-test
+  ;; A project whose .knot.edn fails to load is still a project: prime
+  ;; names the load error and points at `knot check`, never at `knot init`,
+  ;; and keeps the SessionStart exit-0 contract.
+  (let [seed! (fn [tmp]
+                (run-knot tmp "init" "--prefix" "kno")
+                (spit (str (fs/path tmp ".knot.edn")) "{:terminal-statuses #{}}"))]
+    (testing "text: says the config failed to load and gives the loader's message"
+      (with-tmp tmp
+        (seed! tmp)
+        (let [{:keys [exit out err]} (run-knot tmp "prime")]
+          (is (zero? exit) (str "prime err=" err))
+          (is (str/includes? out ".knot.edn failed to load"))
+          (is (str/includes? out ":terminal-statuses must name at least one status"))
+          (is (str/includes? out "knot check"))
+          (is (not (str/includes? out "knot init"))))))
+
+    (testing "--json: ok envelope, found true, config_error set, no parse_errors"
+      (with-tmp tmp
+        (seed! tmp)
+        (let [{:keys [exit out err]} (run-knot tmp "prime" "--json")
+              {:keys [ok data]} (json/parse-string (str/trim out) true)
+              project (:project data)]
+          (is (zero? exit) (str "prime --json err=" err))
+          (is (true? ok))
+          (is (true? (:found project)))
+          (is (str/includes? (:config_error project)
+                             ":terminal-statuses must name at least one status"))
+          (is (= 0 (:live_count project)))
+          (is (= 0 (:archive_count project)))
+          (is (not (contains? project :parse_errors))))))
+
+    (testing "--json --parent: the config error wins over the unresolvable parent"
+      (with-tmp tmp
+        (seed! tmp)
+        (let [{:keys [exit out]} (run-knot tmp "prime" "--json" "--parent" "kno-ghost")
+              {:keys [data]} (json/parse-string (str/trim out) true)]
+          (is (zero? exit))
+          (is (true? (get-in data [:project :found])))
+          (is (string? (get-in data [:project :config_error]))))))))
+
 (deftest unparseable-ticket-skipped-end-to-end-test
   ;; One unparseable ticket file must not take down commands about other
   ;; tickets: they skip it, warn once naming it when they read it, and

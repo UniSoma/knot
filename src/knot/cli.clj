@@ -2022,15 +2022,17 @@
 
    `ctx` carries the usual project context plus `:project-found?` (set
    when the walk-up discovery hit a `.knot.edn`/`.tickets/` marker) and
-   an optional `:project-name`.
+   an optional `:project-name`. A ctx with `:config-error` (the loader's
+   message for a `.knot.edn` that failed to load) reads no tickets: every
+   section is empty and the message goes under `:project :config-error`.
    `opts` supports `:mode` (scalar string — filters all sections), `:limit`
    (override the default ready cap of 20; non-positive values fall back
    to the default), `:json?` (emit the actionable bare-object payload
    instead of markdown), and the standard filter set `:status`,
    `:assignee`, `:tag`, `:type`, `:priority`, `:parent` (each a set of
    values from `filter-opts-from-cli`). `:parent` carries canonical full
-   ids — `main/prime-handler` resolves partial ids before the call —
-   and scopes every section to direct children, so the parent itself is
+   ids — `main/prime-handler` resolves partial ids before the call,
+   except on a config error, where `:parent` goes unread — and scopes every section to direct children, so the parent itself is
    excluded.
 
    The closing pointer is live: it routes to the installed skill when
@@ -2046,8 +2048,10 @@
    recently_closed section is filtered before the compact projection so
    the full ticket fields are available for matching."
   [ctx {:keys [json? mode limit] :as opts}]
-  (if-not (:project-found? ctx)
-    (let [data (merge {:project          {:found? false}
+  (if (or (not (:project-found? ctx)) (:config-error ctx))
+    (let [data (merge {:project          (if-let [msg (:config-error ctx)]
+                                           {:found? true :config-error msg}
+                                           {:found? false})
                        :in-progress      []
                        :ready-to-close   []
                        :ready            []

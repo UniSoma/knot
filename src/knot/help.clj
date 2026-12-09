@@ -252,15 +252,16 @@
                   {:name :parent   :coerce []
                    :desc "Filter to direct children of the given parent id (resolves partial ids; repeatable)."}]
     :notes       ["Unlike list/ready/blocked, an unresolvable --parent does not exit 1 — prime is wired to SessionStart and always exits 0, so it degrades to the no-project primer instead."
-                  "The preamble closes by pointing at the installed agent skill, or at `knot help topics` when there is none; --json reports the same search as skill_installed and skill_dir."
-                  "A ticket file that does not parse is left out of the primer and named under `## Unparseable tickets`, or in project.parse_errors under --json; prime still exits 0."]
+                  "In a project whose config loads, the preamble closes by pointing at the installed agent skill, or at `knot help topics` when there is none; --json reports the same search as skill_installed and skill_dir."
+                  "A ticket file that does not parse is left out of the primer and named under `## Unparseable tickets`, or in project.parse_errors under --json; prime still exits 0."
+                  "When .knot.edn fails to load, the primer gives the loader's message and points at `knot check`; --json sets project.found to true and puts the message in project.config_error. prime still exits 0."]
     :examples    [{:cmd "knot prime"
                    :note "Print the markdown primer for the current project."}
                   {:cmd "knot prime --type bug --mode afk"
                    :note "Show only afk-mode bug tickets across all primer sections."}
                   {:cmd "knot prime --parent kno-01abc"
                    :note "Scope every primer section to the direct children of an umbrella ticket."}]
-    :exit-codes  [{:code 0 :when "always (degrades to a no-project preamble)"}]}
+    :exit-codes  [{:code 0 :when "always (degrades to a no-project preamble, or to the load error when .knot.edn fails to load)"}]}
 
    :create
    {:group       :lifecycle
