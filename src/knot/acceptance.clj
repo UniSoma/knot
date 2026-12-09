@@ -150,14 +150,21 @@
 
 (defn migrate-ticket
   "Lift the body's `## Acceptance Criteria` section into a frontmatter
-   `:acceptance` list and strip the section from the body. Returns the
-   input unchanged when the body has no AC section to lift or when
+   `:acceptance` list and strip the section from the body. The lifted
+   entries go after the criteria the frontmatter already holds, except
+   any whose title a frontmatter criterion already carries, as
+   `--add-ac` skips a title already present. Returns the input
+   unchanged when the body has no AC section to lift or when
    `fence-blocks-migration?` holds; an already-migrated ticket passes
    through untouched (idempotent)."
   [{:keys [frontmatter body] :as ticket}]
   (if-let [parsed (when-not (fence-blocks-migration? body)
                     (parse-body-section body))]
-    (-> ticket
-        (assoc :frontmatter (assoc frontmatter :acceptance parsed))
-        (assoc :body (strip-body-section body)))
+    (let [existing (vec (:acceptance frontmatter))
+          present  (set (map :title existing))]
+      (-> ticket
+          (assoc :frontmatter
+                 (assoc frontmatter :acceptance
+                        (into existing (remove (comp present :title)) parsed)))
+          (assoc :body (strip-body-section body))))
     ticket))

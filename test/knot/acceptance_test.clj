@@ -173,6 +173,33 @@
                   :body        "## Description\n\nD.\n"}]
       (is (= ticket (acceptance/migrate-ticket ticket)))))
 
+  (testing "appends legacy entries after the frontmatter criteria, each keeping its done state"
+    (let [ticket {:frontmatter {:id "kno-A" :title "T"
+                                :acceptance [{:title "keep" :done true}]}
+                  :body        "## Acceptance Criteria\n\n- [ ] one\n- [x] two\n"}
+          out    (acceptance/migrate-ticket ticket)]
+      (is (= [{:title "keep" :done true}
+              {:title "one" :done false}
+              {:title "two" :done true}]
+             (get-in out [:frontmatter :acceptance])))
+      (is (not (str/includes? (:body out) "## Acceptance Criteria")))))
+
+  (testing "skips a legacy entry whose title a frontmatter criterion already carries, keeping that criterion's done state"
+    (let [ticket {:frontmatter {:id "kno-A" :title "T"
+                                :acceptance [{:title "same" :done false}]}
+                  :body        "## Acceptance Criteria\n\n- [x] same\n- [ ] new\n"}
+          out    (acceptance/migrate-ticket ticket)]
+      (is (= [{:title "same" :done false}
+              {:title "new" :done false}]
+             (get-in out [:frontmatter :acceptance])))))
+
+  (testing "keeps repeated legacy titles when the frontmatter holds no criteria"
+    (let [ticket {:frontmatter {:id "kno-A" :title "T"}
+                  :body        "## Acceptance Criteria\n\n- [ ] dup\n- [x] dup\n"}]
+      (is (= [{:title "dup" :done false}
+              {:title "dup" :done true}]
+             (get-in (acceptance/migrate-ticket ticket) [:frontmatter :acceptance])))))
+
   (testing "leaves a body untouched when a code fence opened in the section is never closed"
     (let [ticket {:frontmatter {:id "kno-A" :title "T"}
                   :body        (str "## Acceptance Criteria\n\n- [ ] one\n\n~~~\nopen\n\n"

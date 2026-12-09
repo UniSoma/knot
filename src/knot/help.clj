@@ -732,7 +732,8 @@
     :restrict?   true
     :hidden?     true
     :flags       [{:name :json :coerce :boolean :desc "Emit a JSON envelope instead of plain text."}]
-    :notes       ["A ticket whose body ends inside an open code fence is left untouched: a fence opened in the section makes the section run to the end of the body, so stripping it would delete every section after the fence. The run migrates the other tickets, names each one it left on stderr, and exits 1; under --json `skipped` lists their ids and the envelope is `ok: false` beside `data`. Close the fence with `knot update --body` or `knot edit`, then re-run."]
+    :notes       ["Legacy items go after the criteria a ticket already holds in frontmatter; an item whose title a frontmatter criterion already carries is skipped, as with update --add-ac."
+                  "A ticket whose body ends inside an open code fence is left untouched: a fence opened in the section makes the section run to the end of the body, so stripping it would delete every section after the fence. The run migrates the other tickets, names each one it left on stderr, and exits 1; under --json `skipped` lists their ids and the envelope is `ok: false` beside `data`. Close the fence with `knot update --body` or `knot edit`, then re-run."]
     :examples    [{:cmd "knot migrate-ac"
                    :note "Migrate every ticket; safe to re-run (idempotent)."}]
     :exit-codes  [{:code 0 :when "migration complete (or nothing to migrate)"}

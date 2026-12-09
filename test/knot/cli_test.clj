@@ -6135,7 +6135,24 @@ Restart the daemon.
               "the skipped ticket's file is byte-identical")
           (is (= [{:title "two" :done false}]
                  (:acceptance (:frontmatter (store/load-one tmp ".tickets" "kno-01b"))))
-              "the other ticket is migrated in the same run"))))))
+              "the other ticket is migrated in the same run")))))
+
+  (testing "keeps the criteria already in frontmatter and appends the legacy ones"
+    (with-tmp tmp
+      (let [created (cli/create-cmd (ctx tmp) {:title "Repro"})
+            id      (id-of-created created "repro")
+            _       (cli/update-cmd (ctx tmp) {:id id :add-ac ["keepme"]})
+            _       (spit (str created) (str "\n## Acceptance Criteria\n\n"
+                                             "- [ ] legacy-one\n- [x] legacy-two\n")
+                          :append true)
+            result  (cli/migrate-ac-cmd (ctx tmp) {})
+            loaded  (store/load-one tmp ".tickets" id)]
+        (is (= 1 (:migrated result)))
+        (is (= [{:title "keepme" :done false}
+                {:title "legacy-one" :done false}
+                {:title "legacy-two" :done true}]
+               (vec (get-in loaded [:frontmatter :acceptance]))))
+        (is (not (str/includes? (:body loaded) "## Acceptance Criteria")))))))
 
 (deftest component-filter-cli-test
   (testing "--component on list isolates the seed's live component, excludes the rest"
