@@ -485,3 +485,17 @@
     (is (nil? (ticket/open-fence "plain text")))
     (is (nil? (ticket/open-fence "")))
     (is (nil? (ticket/open-fence nil)))))
+
+(deftest remove-unfenced-lines-test
+  (let [comment? #(str/starts-with? % "#")]
+    (testing "drops each matching line outside a fence, terminator included"
+      (is (= "keep\nalso\n" (ticket/remove-unfenced-lines comment? "# a\nkeep\n# b\nalso\n")))
+      (is (= "keep\n" (ticket/remove-unfenced-lines comment? "keep\n# last")))
+      (is (= "x\r\ny" (ticket/remove-unfenced-lines comment? "# a\r\nx\r\ny"))))
+    (testing "keeps a matching line inside a fence"
+      (is (= "```sh\n# shell comment\necho hi\n```\n"
+             (ticket/remove-unfenced-lines comment? "# header\n```sh\n# shell comment\necho hi\n```\n# after\n"))))
+    (testing "a fence left open keeps every line after its opener"
+      (is (= "```\n# kept\n" (ticket/remove-unfenced-lines comment? "# h\n```\n# kept\n"))))
+    (testing "nil reads as the empty string"
+      (is (= "" (ticket/remove-unfenced-lines comment? nil))))))

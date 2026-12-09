@@ -193,11 +193,12 @@
 
 (defn- scan-fences
   "Walk `s` line by line under CommonMark's fenced-code-block rule.
-   Returns `{:unfenced [{:start :line} ...] :open-fence <line or nil>}`:
-   every line outside a fence with the offset it starts at, and the line
-   that opened a fence still open at the end of `s`. Fence delimiter
-   lines count as fenced. A line ends where a `(?m)` regex says one
-   does: at `\\r\\n`, `\\n`, `\\r`, U+0085, U+2028 or U+2029."
+   Returns `{:unfenced [{:start :end :line} ...] :open-fence <line or nil>}`:
+   every line outside a fence with the offset it starts at and the offset
+   past its line terminator (the end of `s` for a last line without one),
+   and the line that opened a fence still open at the end of `s`. Fence
+   delimiter lines count as fenced. A line ends where a `(?m)` regex says
+   one does: at `\\r\\n`, `\\n`, `\\r`, U+0085, U+2028 or U+2029."
   [s]
   (let [m (re-matcher #"\r\n|[\n\r\u0085\u2028\u2029]" s)]
     (loop [pos 0 fence nil opener nil out []]
@@ -211,13 +212,25 @@
             fence                                  (recur next fence opener out)
             :else (if-let [f (fence-opener line)]
                     (recur next f line out)
-                    (recur next nil nil (conj out {:start pos :line line})))))))))
+                    (recur next nil nil (conj out {:start pos :end (min next (count s)) :line line})))))))))
 
 (defn open-fence
   "The line that opened a fenced code block `fragment` leaves open at its
    end, trailing whitespace trimmed, or nil when every fence closes."
   [fragment]
   (some-> (:open-fence (scan-fences (or fragment ""))) str/trimr))
+
+(defn remove-unfenced-lines
+  "`s` without each line outside a fenced code block whose text `pred`
+   matches, each removed with its line terminator. Lines and fences are
+   the ones `scan-fences` reads, so a fence left open keeps every line
+   after its opener."
+  [pred s]
+  (let [s    (or s "")
+        cuts (filter (comp pred :line) (:unfenced (scan-fences s)))]
+    (apply str (map #(subs s %1 %2)
+                    (cons 0 (map :end cuts))
+                    (concat (map :start cuts) [(count s)])))))
 
 (def ^:private body-heading-pat
   ;; A `## ` heading line: group 1 is the heading text, trailing

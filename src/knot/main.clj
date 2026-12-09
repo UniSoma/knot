@@ -947,13 +947,15 @@
             :else (throw e)))))))
 
 (def ^:private editor-header
-  "# Lines starting with '#' will be ignored.\n")
+  "# Lines starting with '#' outside a code fence will be ignored.\n")
 
 (defn- strip-editor-comments
-  "Remove lines beginning with `#` (per the editor header convention)."
+  "Remove lines beginning with `#` outside a fenced code block (per the
+   editor header convention), joining what is left with `\\n` and no
+   trailing newline."
   [s]
-  (->> (str/split-lines (or s ""))
-       (remove (fn [line] (str/starts-with? line "#")))
+  (->> (ticket/remove-unfenced-lines #(str/starts-with? % "#") s)
+       str/split-lines
        (str/join "\n")))
 
 (defn- spawn-editor!
