@@ -6,13 +6,14 @@ type: bug
 priority: 3
 mode: afk
 created: '2026-12-09T15:12:42.243150601Z'
-updated: '2026-12-09T15:22:55.294849730Z'
+updated: '2026-12-09T17:09:57.106115935Z'
 closed: '2026-12-09T15:22:55.294849730Z'
 tags:
 - cli
 - settled
 links:
 - kno-01m9brmjn910
+- kno-01m9dwh0qkm2
 acceptance:
 - title: 'On a ticket whose legacy ## Acceptance Criteria section holds a code fence left open, knot migrate-ac leaves the file byte-identical and still migrates every other ticket'
   done: true
