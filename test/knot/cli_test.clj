@@ -1019,21 +1019,6 @@
           (is (= "in_progress" (get-in (store/load-one tmp ".tickets" id) [:frontmatter :status]))
               label)))))
 
-  (testing "close and reopen are refused when their fallback target is not in :statuses"
-    (with-tmp tmp
-      (let [created (cli/create-cmd (ctx tmp) {:title "T"})
-            id      (id-of-created created "t")
-            before  (slurp created)]
-        (doseq [[label f] [["close" #(cli/close-cmd (assoc (ctx tmp)
-                                                           :statuses ["open" "in_progress" "done"]
-                                                           :terminal-statuses #{})
-                                                    {:id id})]
-                           ["reopen" #(cli/reopen-cmd (assoc (ctx tmp) :statuses ["in_progress" "closed"] :deferred-status nil)
-                                                      {:id id})]]]
-          (let [e (try (f) nil (catch clojure.lang.ExceptionInfo e e))]
-            (is (= :unknown-status (:invalid-argument (ex-data e))) label)))
-        (is (= before (slurp created))))))
-
   (testing "status-cmd returns nil when no ticket matches the id"
     (with-tmp tmp
       (fs/create-dirs (fs/path tmp ".tickets"))

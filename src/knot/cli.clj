@@ -203,9 +203,8 @@
         slug     (ticket/derive-slug title)
         body     (build-body opts)
         gen-id   #(ticket/generate-id prefix)
-        intake   (or (config/first-intake-status statuses active-status terminal-statuses
-                                                 deferred-status)
-                     "open")
+        intake   (config/first-intake-status statuses active-status terminal-statuses
+                                             deferred-status)
         rel-order (or (:rel-order opts)
                       (concat (for [d (:dep opts)]  [:dep d])
                               (for [l (:link opts)] [:link l])))
@@ -826,30 +825,24 @@
 
 (defn close-cmd
   "Sugar for `status-cmd`: transition `(:id opts)` to the first status from
-   the configured `:statuses` list that is also in `:terminal-statuses`.
-   Falls back to `closed` when neither key resolves a terminal status;
-   `status-cmd` refuses that fallback when `:statuses` doesn't list it."
+   the configured `:statuses` list that is also in `:terminal-statuses`."
   [ctx opts]
   (let [{:keys [statuses terminal-statuses]} (resolve-ctx ctx)
-        target (or (first-terminal-status statuses terminal-statuses)
-                   "closed")]
+        target (first-terminal-status statuses terminal-statuses)]
     (status-cmd ctx (assoc opts :status target))))
 
 (defn reopen-cmd
   "Sugar for `status-cmd`: transition `(:id opts)` to the project's
-   intake status — the first entry in `:statuses` that is not
-   `:active-status`, the deferred status or in `:terminal-statuses`.
-   Falls back to `\"open\"` when no such status is configured, which
-   `status-cmd` refuses when `:statuses` doesn't list it. Reopening
+   intake status: the first entry in `:statuses` that is not
+   `:active-status`, the deferred status or in `:terminal-statuses`. Reopening
    a deferred ticket undefers it, with the cascade `status-cmd` applies.
    The `:closed` frontmatter key is cleared by `knot.store/save!`
    because the intake lane is non-terminal."
   [ctx opts]
   (let [{:keys [statuses active-status terminal-statuses deferred-status]}
         (resolve-ctx ctx)
-        target (or (config/first-intake-status statuses active-status terminal-statuses
-                                               deferred-status)
-                   "open")]
+        target (config/first-intake-status statuses active-status terminal-statuses
+                                           deferred-status)]
     (status-cmd ctx (assoc opts :status target))))
 
 (defn- require-deferral!
@@ -2371,7 +2364,9 @@
      " ;; List-table colors are role-driven: terminal statuses render dim,\n"
      " ;; the active lane renders yellow, and the first entry below that is\n"
      " ;; neither active nor terminal renders cyan as the intake lane; any\n"
-     " ;; remaining entries render uncolored.\n"
+     " ;; remaining entries render uncolored. The list must hold an intake\n"
+     " ;; status (neither active, deferred nor terminal): knot create starts\n"
+     " ;; tickets in the first one and knot reopen returns them there.\n"
      " :statuses " (pr-str (:statuses d)) "\n"
      "\n"
      " ;; \"deferred\" parks tickets that are sound but not for now: `knot\n"
@@ -2383,7 +2378,8 @@
      " ;; :deferred-status \"deferred\"\n"
      "\n"
      " ;; Statuses that are terminal — files of tickets in these statuses\n"
-     " ;; auto-move to <tickets-dir>/archive/.\n"
+     " ;; auto-move to <tickets-dir>/archive/. Name at least one: knot close\n"
+     " ;; moves a ticket to the first, in :statuses order.\n"
      " :terminal-statuses " (pr-str (:terminal-statuses d)) "\n"
      "\n"
      " ;; The active lane: status `knot start` transitions to, and the one\n"

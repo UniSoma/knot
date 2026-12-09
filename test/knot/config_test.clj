@@ -308,6 +308,27 @@
       (is (= :invalid_active_status (:code issue)))
       (is (str/includes? (:message issue) "terminal")))))
 
+(deftest status-roles-validation-test
+  (testing "a :statuses list with no intake status fails to load"
+    (doseq [cfg [{:statuses ["in_progress" "closed"]}
+                 {:statuses ["in_progress" "open"] :terminal-statuses #{"open"}}
+                 {:statuses ["in_progress" "deferred" "closed"]
+                  :deferred-status nil :terminal-statuses #{"closed" "deferred"}}]]
+      (with-tmp tmp
+        (write-config! tmp cfg)
+        (let [msg (load-throws tmp)]
+          (is (some? msg) (pr-str cfg))
+          (is (str/includes? (str msg) ":statuses") (pr-str cfg))
+          (is (str/includes? (str msg) "intake status") (pr-str cfg))))))
+
+  (testing "an empty :terminal-statuses fails to load"
+    (with-tmp tmp
+      (write-config! tmp {:terminal-statuses #{}})
+      (let [msg (load-throws tmp)]
+        (is (some? msg))
+        (is (str/includes? (str msg) ":terminal-statuses"))
+        (is (str/includes? (str msg) "at least one"))))))
+
 (defn- canon [p] (str (fs/canonicalize p)))
 
 (deftest discover-test

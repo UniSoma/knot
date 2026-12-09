@@ -174,6 +174,11 @@
                    (every? (set statuses) terminal-statuses))
       (throw (ex-info (str ".knot.edn :terminal-statuses must be a set of "
                            "strings, all present in :statuses") {})))
+    (when (empty? terminal-statuses)
+      (throw (ex-info (str ".knot.edn :terminal-statuses must name at least one"
+                           " status from :statuses, for knot close to move a"
+                           " ticket to: add one, e.g. #{\"closed\"}")
+                      {:statuses statuses :terminal-statuses terminal-statuses})))
     (when-let [issue (active-status-issue merged)]
       (throw (ex-info (:message issue)
                       {:active-status     active-status
@@ -183,6 +188,17 @@
       (throw (ex-info (:message issue)
                       {:deferred-status (:deferred-status merged)
                        :statuses        statuses})))
+    (when-not (first-intake-status statuses active-status terminal-statuses
+                                   (:deferred-status merged))
+      (throw (ex-info (str ".knot.edn :statuses " (pr-str (vec statuses))
+                           " must list an intake status, for knot create to"
+                           " start tickets in and knot reopen to return them"
+                           " to: add a status that is not the active status "
+                           (pr-str active-status) ", the deferred status or in"
+                           " :terminal-statuses, e.g. \"open\" as the first entry")
+                      {:statuses          statuses
+                       :active-status     active-status
+                       :terminal-statuses terminal-statuses})))
     (when-not (list-of-non-blank-strings? types)
       (throw (ex-info ".knot.edn :types must be a non-empty list of strings" {})))
     (when-not ((set types) default-type)

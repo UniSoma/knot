@@ -5278,3 +5278,15 @@
       (let [{:keys [exit err]} (run-knot tmp "status" id "bogus")]
         (is (= 1 exit))
         (is (str/includes? err ":statuses"))))))
+
+(deftest config-without-intake-or-terminal-status-fails-to-load-test
+  (doseq [[cfg key] [[{:statuses ["in_progress" "closed"]} ":statuses"]
+                     [{:terminal-statuses #{}} ":terminal-statuses"]]]
+    (with-tmp tmp
+      (spit (str (fs/path tmp ".knot.edn")) (pr-str cfg))
+      (fs/create-dirs (fs/path tmp ".tickets"))
+      (doseq [args [["create" "X"] ["list"] ["close" "kno-01x"] ["reopen" "kno-01x"]]]
+        (let [{:keys [exit err]} (apply run-knot tmp args)]
+          (is (= 1 exit) (str cfg " " args))
+          (is (str/includes? err key) (str cfg " " args))))
+      (is (empty? (fs/list-dir (fs/path tmp ".tickets"))) "nothing was written"))))

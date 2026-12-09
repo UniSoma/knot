@@ -396,7 +396,6 @@
     :notes       ["--external-ref appends here, unlike `knot update --external-ref`, which replaces the whole list. The status change, the --summary note and the ref land in one write."
                   "git:<sha> is the convention for the commit that closed the ticket. knot stores the string verbatim: it does not parse it, verify the sha, or read git HEAD for you."
                   "Re-recording a ref the ticket already carries is a no-op. Use `knot update --remove-external-ref` to take one back."
-                  "With no terminal status configured, close falls back to \"closed\"; when :statuses doesn't list it, close is refused with invalid_argument and nothing is written."
                   summary-fragment-note]
     :examples    [{:cmd "knot close kno-01abc --summary \"Shipped in v1.2\""
                    :note "Close with a summary."}
@@ -411,8 +410,7 @@
     :args        [{:name "id" :required true}]
     :restrict?   true
     :flags       [{:name :json :coerce :boolean :desc "Emit a JSON envelope instead of the saved path."}]
-    :notes       ["Reopening a deferred ticket undefers it, and the move cascades down :parent like `undefer`. See `knot help lifecycle`."
-                  "With no intake status configured, reopen falls back to \"open\"; when :statuses doesn't list it, reopen is refused with invalid_argument and nothing is written."]
+    :notes       ["Reopening a deferred ticket undefers it, and the move cascades down :parent like `undefer`. See `knot help lifecycle`."]
     :examples    [{:cmd "knot reopen kno-01abc"
                    :note "Reopen a closed ticket."}]}
 
