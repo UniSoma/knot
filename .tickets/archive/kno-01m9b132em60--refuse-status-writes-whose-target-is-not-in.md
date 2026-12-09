@@ -6,7 +6,7 @@ type: feature
 priority: 3
 mode: afk
 created: '2026-12-08T14:31:59.700633729Z'
-updated: '2026-12-09T18:58:15.606989715Z'
+updated: '2026-12-09T19:23:23.913865135Z'
 closed: '2026-12-09T18:58:15.606989715Z'
 tags:
 - deferral
@@ -22,6 +22,8 @@ acceptance:
   done: true
 - title: '`close` and `reopen` are refused the same way when their fallback target (`closed` / `open`) is not in `:statuses`, and nothing is written'
   done: true
+links:
+- kno-01m9e45bwaq9
 ---
 
 ## Description
