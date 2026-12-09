@@ -40,6 +40,16 @@ git worktree remove /tmp/knot-base
 
 The `-cp` code wins over this checkout's `src`. Keep `resources` on it: `help` topics and the skill load from there.
 
+## The benchmark project
+
+The cost numbers on tickets ("on proj-5000") are measured on a generated project:
+
+```bash
+bb gen:bench <dir>
+```
+
+It writes 5000 tickets into `<dir>`, 714 live and the rest closed in the archive, with deps, parents, links, tags and acceptance criteria, the same on every run. With no `<dir>` it makes a temp dir and prints its path; an existing `<dir>` must be empty. Any two ids differ within the first 6 characters after the prefix, so a partial id of 6 or more characters names one ticket. `knot check` on it reports a few deferred-parent and deferred-dependency warnings and no errors. Run commands from inside `<dir>`; "Which knot runs" above says how to measure an earlier commit.
+
 ## Cross-platform considerations
 
 `windows-latest` is a blocking CI gate alongside `ubuntu-latest` and `macos-latest`. Tests must pass on all three; a Windows-only failure blocks the merge.
