@@ -361,6 +361,27 @@
                     (str fname " is named for " fid " but holds ticket " id)
                     (str fname " is not named <id>--<slug>.md for ticket " id))}])))
 
+(defn- check-filename-shape
+  "Per-ticket: a file whose `<id>` part is not shaped like a knot id
+   makes `store/resolve-id` read every ticket for every lookup, so each
+   such file is a warning, whatever id it holds. Skipped when the ticket
+   has no :id or no :path; :missing_required_field reports a missing id."
+  [_ctx ticket]
+  (let [id    (get-in ticket [:frontmatter :id])
+        path  (:path ticket)
+        fname (some-> path fs/file-name str)]
+    (when (and (some? id) fname (not (ticket/id-shaped? (store/filename-id fname))))
+      [{:severity :warning
+        :code     :filename_not_id_shaped
+        :ids      [id]
+        :path     path
+        :message  (str fname " is not named for a knot-shaped id, which turns filename id"
+                       " lookup off for every ticket in the project; "
+                       (if (ticket/id-shaped? id)
+                         (str "rename it to " id "--<slug>.md")
+                         (str "give the ticket a knot-shaped id, update the tickets that"
+                              " reference it, and name the file for the new id")))}])))
+
 (def ^:private per-ticket-validators
   "Functions of `[ctx ticket]` -> seq of issues. `ctx` carries
    `:config` (merged), `:all-ids` (set of every known id) and
@@ -370,7 +391,7 @@
    check-unknown-id check-acceptance check-legacy-acceptance
    check-reserved-sections check-duplicate-sections check-open-fence
    check-legacy-documents-section check-deferred-neighbours
-   check-filename-id])
+   check-filename-id check-filename-shape])
 
 (defn- per-ticket-issues
   "Run every per-ticket validator against every ticket. When `ids-filter`

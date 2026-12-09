@@ -5246,6 +5246,24 @@
           (is (= 1 (:exit (run-knot tmp "update" id "--add-tag" "hot"))))
           (is (= before (files tmp))))))))
 
+(deftest check-warns-on-hand-made-ticket-filename-test
+  (testing "a hand-made notes.md is a warning and check still exits 0"
+    (with-tmp tmp
+      (run-knot tmp "init" "--prefix" "kno")
+      (run-knot tmp "create" "First")
+      (run-knot tmp "create" "Second")
+      (is (= 0 (:exit (run-knot tmp "check"))))
+      (spit (str (fs/path tmp ".tickets" "notes.md"))
+            (str "---\nid: notes\ntitle: Hand-made notes ticket\nstatus: open\n"
+                 "type: task\npriority: 2\nmode: hitl\n"
+                 "created: '2026-12-08T19:00:00Z'\n---\n\nhand-made\n"))
+      (let [{:keys [exit out]} (run-knot tmp "check" "--json")
+            issues (-> out (json/parse-string true) :data :issues)]
+        (is (= 0 exit))
+        (is (= ["filename_not_id_shaped"] (map :code issues)))
+        (is (= "warning" (:severity (first issues))))
+        (is (str/ends-with? (:path (first issues)) "/notes.md"))))))
+
 (deftest status-write-refuses-unlisted-target-test
   (with-tmp tmp
     (let [{:keys [out]} (run-knot tmp "create" "T")

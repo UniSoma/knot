@@ -845,19 +845,19 @@
 
 (deftest doc-type-check-test
   (testing "a stored type outside the allow-list is reported under its own code"
-    (let [issues (:issues (run-docs [(doc-rec "kno-01t" "kno-01t-daaa" :type "wat")]
-                                    :tickets [(ticket "kno-01t" "open" [] :title "T")]))]
+    (let [issues (:issues (run-docs [(doc-rec "kno-01tttttttttt" "kno-01tttttttttt-daaa" :type "wat")]
+                                    :tickets [(ticket "kno-01tttttttttt" "open" [] :title "T")]))]
       (is (= [:invalid_doc_type] (mapv :code issues)))
       (is (= :error (:severity (first issues))))
       (is (str/includes? (:message (first issues)) "\"wat\""))
-      (is (str/includes? (:message (first issues)) "document \"kno-01t-daaa\""))
-      (is (= ["kno-01t-daaa"] (:ids (first issues))))
+      (is (str/includes? (:message (first issues)) "document \"kno-01tttttttttt-daaa\""))
+      (is (= ["kno-01tttttttttt-daaa"] (:ids (first issues))))
       (is (str/includes? (:message (first issues)) "spec"))))
 
   (testing "every configured type is accepted"
     (doseq [t (:doc-types default-config)]
-      (is (empty? (:issues (run-docs [(doc-rec "kno-01t" "kno-01t-daaa" :type t)]
-                                     :tickets [(ticket "kno-01t" "open" [] :title "T")])))
+      (is (empty? (:issues (run-docs [(doc-rec "kno-01tttttttttt" "kno-01tttttttttt-daaa" :type t)]
+                                     :tickets [(ticket "kno-01tttttttttt" "open" [] :title "T")])))
           (str t " must be accepted"))))
 
   (testing "an empty allow-list rejects every type instead of skipping the check"
@@ -865,14 +865,14 @@
     ;; here. That hole is exactly what :doc-types' default exists to close,
     ;; so the document arm must not inherit it.
     (is (= [:invalid_doc_type]
-           (mapv :code (:issues (run-docs [(doc-rec "kno-01t" "kno-01t-daaa")]
-                                          :tickets [(ticket "kno-01t" "open" [] :title "T")]
+           (mapv :code (:issues (run-docs [(doc-rec "kno-01tttttttttt" "kno-01tttttttttt-daaa")]
+                                          :tickets [(ticket "kno-01tttttttttt" "open" [] :title "T")]
                                           :config (assoc default-config :doc-types []))))))))
 
 (deftest doc-precedence-test
   (testing "a misplaced document yields exactly one issue, the disagreement"
-    (let [issues (:issues (run-docs [(doc-rec "kno-01dead" "kno-01dead-daaa" :ticket "kno-01live")]
-                                    :tickets [(ticket "kno-01live" "open" [] :title "T")]))]
+    (let [issues (:issues (run-docs [(doc-rec "kno-01dead" "kno-01dead-daaa" :ticket "kno-01live000000")]
+                                    :tickets [(ticket "kno-01live000000" "open" [] :title "T")]))]
       (is (= 1 (count issues)))
       (is (= :doc_directory_mismatch (:code (first issues))))))
 
@@ -885,45 +885,45 @@
       (is (= [:doc_directory_mismatch] (mapv :code issues)))))
 
   (testing "a document with no ticket field is a disagreement, worded without a literal nil"
-    (let [issues (:issues (run-docs [(doc-rec "kno-01t" "kno-01t-daaa" :ticket nil)]
-                                    :tickets [(ticket "kno-01t" "open" [] :title "T")]))]
+    (let [issues (:issues (run-docs [(doc-rec "kno-01tttttttttt" "kno-01tttttttttt-daaa" :ticket nil)]
+                                    :tickets [(ticket "kno-01tttttttttt" "open" [] :title "T")]))]
       (is (= [:doc_directory_mismatch] (mapv :code issues)))
       (is (str/includes? (:message (first issues)) "has no ticket field"))
       (is (not (str/includes? (:message (first issues)) "nil")))))
 
   (testing "an id that names a different owner than the ticket field is reported"
     ;; Directory and ticket field agree, so only the id check can fire.
-    (let [issues (:issues (run-docs [(doc-rec "kno-01t" "kno-01other-daaa" :ticket "kno-01t")]
-                                    :tickets [(ticket "kno-01t" "open" [] :title "T")]))]
+    (let [issues (:issues (run-docs [(doc-rec "kno-01tttttttttt" "kno-01other-daaa" :ticket "kno-01tttttttttt")]
+                                    :tickets [(ticket "kno-01tttttttttt" "open" [] :title "T")]))]
       (is (= 1 (count issues))
           "exactly one issue: the id disagreement, not also an orphan or a misplacement")
       (is (= :doc_id_owner_mismatch (:code (first issues))))
       (is (str/includes? (:message (first issues)) "kno-01other"))
-      (is (str/includes? (:message (first issues)) "kno-01t"))))
+      (is (str/includes? (:message (first issues)) "kno-01tttttttttt"))))
 
   (testing "an id carrying no owner at all is reported without a literal nil"
-    (let [issues (:issues (run-docs [(doc-rec "kno-01t" "kno-dlegacy" :ticket "kno-01t")]
-                                    :tickets [(ticket "kno-01t" "open" [] :title "T")]))]
+    (let [issues (:issues (run-docs [(doc-rec "kno-01tttttttttt" "kno-dlegacy" :ticket "kno-01tttttttttt")]
+                                    :tickets [(ticket "kno-01tttttttttt" "open" [] :title "T")]))]
       (is (= [:doc_id_owner_mismatch] (mapv :code issues)))
       (is (str/includes? (:message (first issues)) "embeds owner nothing"))
       (is (not (str/includes? (:message (first issues)) "nil")))))
 
   (testing "a directory disagreement outranks an id disagreement"
-    (let [issues (:issues (run-docs [(doc-rec "kno-01dead" "kno-01dead-daaa" :ticket "kno-01live")]
-                                    :tickets [(ticket "kno-01live" "open" [] :title "T")]))]
+    (let [issues (:issues (run-docs [(doc-rec "kno-01dead" "kno-01dead-daaa" :ticket "kno-01live000000")]
+                                    :tickets [(ticket "kno-01live000000" "open" [] :title "T")]))]
       (is (= [:doc_directory_mismatch] (mapv :code issues)))))
 
   (testing "a document under an archived ticket is neither misplaced nor orphaned"
     ;; Documents do not follow their ticket into archive/; identity rides the
     ;; ticket field, not the path.
-    (is (empty? (:issues (run-docs [(doc-rec "kno-01old" "kno-01old-daaa")]
-                                   :tickets [(archived-ticket "kno-01old" "closed" [] :title "T")]))))))
+    (is (empty? (:issues (run-docs [(doc-rec "kno-01old0000000" "kno-01old0000000-daaa")]
+                                   :tickets [(archived-ticket "kno-01old0000000" "closed" [] :title "T")]))))))
 
 (deftest doc-message-without-id-test
-  (let [path "/tmp/fake/docs/kno-01t/blank.md"]
+  (let [path "/tmp/fake/docs/kno-01tttttttttt/blank.md"]
     (testing "a document with no frontmatter is named by its path and prints no nil"
-      (let [bare   (assoc (doc-rec "kno-01t" nil :ticket nil :type nil) :path path)
-            issues (:issues (run-docs [bare] :tickets [(ticket "kno-01t" "open" [] :title "T")]))
+      (let [bare   (assoc (doc-rec "kno-01tttttttttt" nil :ticket nil :type nil) :path path)
+            issues (:issues (run-docs [bare] :tickets [(ticket "kno-01tttttttttt" "open" [] :title "T")]))
             by-code (into {} (map (juxt :code :message)) issues)]
         (is (= #{:missing_required_field :doc_directory_mismatch :invalid_doc_type}
                (set (keys by-code))))
@@ -933,7 +933,7 @@
         (is (every? #(= [] (:ids %)) issues))))
 
     (testing "an orphaned document with a blank id is named by its path"
-      (let [issues (:issues (run-docs [(assoc (doc-rec "kno-01t" "") :path path)]))
+      (let [issues (:issues (run-docs [(assoc (doc-rec "kno-01tttttttttt" "") :path path)]))
             msg    (:message (first (filter #(= :doc_unknown_ticket (:code %)) issues)))]
         (is (str/includes? msg (str "document at " path " names ticket")))
         (is (every? #(= [] (:ids %)) issues))))))
@@ -948,30 +948,30 @@
 
 (deftest duplicate-doc-id-test
   (testing "two files claiming one document id are reported once, naming both paths"
-    (let [a      (doc-rec "kno-01t" "kno-01t-daaa")
-          b      (assoc (doc-rec "kno-01t" "kno-01t-daaa") :path "/tmp/fake/docs/kno-01t/kno-01t-daaa--copy.md")
-          issues (:issues (run-docs [a b] :tickets [(ticket "kno-01t" "open" [] :title "T")]))]
+    (let [a      (doc-rec "kno-01tttttttttt" "kno-01tttttttttt-daaa")
+          b      (assoc (doc-rec "kno-01tttttttttt" "kno-01tttttttttt-daaa") :path "/tmp/fake/docs/kno-01tttttttttt/kno-01tttttttttt-daaa--copy.md")
+          issues (:issues (run-docs [a b] :tickets [(ticket "kno-01tttttttttt" "open" [] :title "T")]))]
       (is (= [:duplicate_doc_id] (mapv :code issues)))
       (is (str/includes? (:message (first issues)) (:path a)))
       (is (str/includes? (:message (first issues)) (:path b)))))
 
   (testing "documents with a nil or blank id are not duplicates; each is reported as missing it"
-    (let [a      (assoc (doc-rec "kno-01t" nil) :path "/tmp/fake/docs/kno-01t/one.md")
-          b      (assoc (doc-rec "kno-01t" nil) :path "/tmp/fake/docs/kno-01t/two.md")
-          c      (assoc (doc-rec "kno-01t" "") :path "/tmp/fake/docs/kno-01t/three.md")
-          d      (assoc (doc-rec "kno-01t" "") :path "/tmp/fake/docs/kno-01t/four.md")
-          issues (:issues (run-docs [a b c d] :tickets [(ticket "kno-01t" "open" [] :title "T")]))]
+    (let [a      (assoc (doc-rec "kno-01tttttttttt" nil) :path "/tmp/fake/docs/kno-01tttttttttt/one.md")
+          b      (assoc (doc-rec "kno-01tttttttttt" nil) :path "/tmp/fake/docs/kno-01tttttttttt/two.md")
+          c      (assoc (doc-rec "kno-01tttttttttt" "") :path "/tmp/fake/docs/kno-01tttttttttt/three.md")
+          d      (assoc (doc-rec "kno-01tttttttttt" "") :path "/tmp/fake/docs/kno-01tttttttttt/four.md")
+          issues (:issues (run-docs [a b c d] :tickets [(ticket "kno-01tttttttttt" "open" [] :title "T")]))]
       (is (= (repeat 4 :missing_required_field) (map :code issues)))
       (is (= #{(:path a) (:path b) (:path c) (:path d)} (set (map :path issues))))))
 
   (testing "distinct ids are not duplicates"
-    (is (empty? (:issues (run-docs [(doc-rec "kno-01t" "kno-01t-daaa")
-                                    (doc-rec "kno-01t" "kno-01t-dbbb")]
-                                   :tickets [(ticket "kno-01t" "open" [] :title "T")]))))))
+    (is (empty? (:issues (run-docs [(doc-rec "kno-01tttttttttt" "kno-01tttttttttt-daaa")
+                                    (doc-rec "kno-01tttttttttt" "kno-01tttttttttt-dbbb")]
+                                   :tickets [(ticket "kno-01tttttttttt" "open" [] :title "T")]))))))
 
 (deftest legacy-documents-heading-test
   (testing "a pre-existing heading warns and does not fail the check"
-    (let [t      (assoc (ticket "kno-01t" "open" [] :title "T")
+    (let [t      (assoc (ticket "kno-01tttttttttt" "open" [] :title "T")
                         :body "## Documents\n\nold prose\n")
           issues (issues-of (run-with [t]) :legacy_documents_section)]
       (is (= 1 (count issues)))
@@ -981,20 +981,20 @@
   (testing "the heading is not ALSO reported as a generic reserved section"
     ;; It is reserved, so `check-reserved-sections` would otherwise fire too
     ;; — two warnings and two remedies for one heading.
-    (let [t (assoc (ticket "kno-01t" "open" [] :title "T")
+    (let [t (assoc (ticket "kno-01tttttttttt" "open" [] :title "T")
                    :body "## Documents\n\nold prose\n")]
       (is (empty? (issues-of (run-with [t]) :reserved_section)))))
 
   (testing "the warning self-clears once the heading is gone"
-    (let [t (assoc (ticket "kno-01t" "open" [] :title "T") :body "## Notes\n\nfine\n")]
+    (let [t (assoc (ticket "kno-01tttttttttt" "open" [] :title "T") :body "## Notes\n\nfine\n")]
       (is (empty? (issues-of (run-with [t]) :legacy_documents_section))))))
 
 (deftest scanned-counts-documents-test
   (testing "the scanned envelope reports the document count"
     (is (= {:live 1 :archive 0 :docs 2}
-           (:scanned (run-docs [(doc-rec "kno-01t" "kno-01t-daaa")
-                                (doc-rec "kno-01t" "kno-01t-dbbb")]
-                               :tickets [(ticket "kno-01t" "open" [] :title "T")])))))
+           (:scanned (run-docs [(doc-rec "kno-01tttttttttt" "kno-01tttttttttt-daaa")
+                                (doc-rec "kno-01tttttttttt" "kno-01tttttttttt-dbbb")]
+                               :tickets [(ticket "kno-01tttttttttt" "open" [] :title "T")])))))
 
   (testing "a project with no documents still reports the key"
     (is (= 0 (:docs (:scanned (run-with [])))))))
@@ -1008,30 +1008,30 @@
   (testing "a document planted in the live ticket directory is diagnosed as misplaced"
     (with-tmp tmp
       (fs/create-dirs (fs/path tmp ".tickets"))
-      (spit (str (fs/path tmp ".tickets" "kno-01aaa-dbbbb--misplaced.md"))
-            (str "---\nid: kno-01aaa-dbbbb\nticket: kno-01aaa\ntitle: T\ntype: spec\n"
+      (spit (str (fs/path tmp ".tickets" "kno-01aaaaaaaaaa-dbbbb--misplaced.md"))
+            (str "---\nid: kno-01aaaaaaaaaa-dbbbb\nticket: kno-01aaaaaaaaaa\ntitle: T\ntype: spec\n"
                  "created: 2026-01-01T00:00:00Z\nupdated: 2026-01-01T00:00:00Z\n---\n\nbody\n"))
-      (spit (str (fs/path tmp ".tickets" "kno-01aaa--owner.md"))
-            (str "---\nid: kno-01aaa\ntitle: Owner\nstatus: open\ntype: task\n"
+      (spit (str (fs/path tmp ".tickets" "kno-01aaaaaaaaaa--owner.md"))
+            (str "---\nid: kno-01aaaaaaaaaa\ntitle: Owner\nstatus: open\ntype: task\n"
                  "priority: 2\ncreated: 2026-01-01T00:00:00Z\nupdated: 2026-01-01T00:00:00Z\n---\n\n"))
       (let [scanned (check/scan tmp ".tickets" (droot tmp))
             issues  (:issues (check/run (assoc scanned :config default-config)))
             codes   (mapv :code issues)]
         (is (= 1 (count (:tickets scanned)))
             "the document must not be loaded into the ticket corpus")
-        (is (= ["kno-01aaa-dbbbb"] (mapv #(get-in % [:frontmatter :id]) (:documents scanned)))
+        (is (= ["kno-01aaaaaaaaaa-dbbbb"] (mapv #(get-in % [:frontmatter :id]) (:documents scanned)))
             "it must be loaded into the document corpus instead")
         (is (= [:doc_directory_mismatch] codes)
             "one issue, naming the misplacement — never :invalid_type or :missing_required_field")
-        (is (str/includes? (:message (first issues)) "kno-01aaa")
+        (is (str/includes? (:message (first issues)) "kno-01aaaaaaaaaa")
             "the message names the ticket the file claims, so the repair is obvious")
-        (is (str/ends-with? (:path (first issues)) "kno-01aaa-dbbbb--misplaced.md")))))
+        (is (str/ends-with? (:path (first issues)) "kno-01aaaaaaaaaa-dbbbb--misplaced.md")))))
 
   (testing "a document planted in archive/ is diagnosed the same way"
     (with-tmp tmp
       (fs/create-dirs (fs/path tmp ".tickets" "archive"))
-      (spit (str (fs/path tmp ".tickets" "archive" "kno-01aaa-dbbbb--misplaced.md"))
-            (str "---\nid: kno-01aaa-dbbbb\nticket: kno-01aaa\ntitle: T\ntype: spec\n"
+      (spit (str (fs/path tmp ".tickets" "archive" "kno-01aaaaaaaaaa-dbbbb--misplaced.md"))
+            (str "---\nid: kno-01aaaaaaaaaa-dbbbb\nticket: kno-01aaaaaaaaaa\ntitle: T\ntype: spec\n"
                  "created: 2026-01-01T00:00:00Z\nupdated: 2026-01-01T00:00:00Z\n---\n\nbody\n"))
       (let [scanned (check/scan tmp ".tickets" (droot tmp))
             codes   (mapv :code (:issues (check/run (assoc scanned :config default-config))))]
@@ -1041,8 +1041,8 @@
   (testing "a real ticket file is still loaded as a ticket"
     (with-tmp tmp
       (fs/create-dirs (fs/path tmp ".tickets"))
-      (spit (str (fs/path tmp ".tickets" "kno-01aaa--owner.md"))
-            (str "---\nid: kno-01aaa\ntitle: Owner\nstatus: open\ntype: task\n"
+      (spit (str (fs/path tmp ".tickets" "kno-01aaaaaaaaaa--owner.md"))
+            (str "---\nid: kno-01aaaaaaaaaa\ntitle: Owner\nstatus: open\ntype: task\n"
                  "priority: 2\ncreated: 2026-01-01T00:00:00Z\nupdated: 2026-01-01T00:00:00Z\n---\n\n"))
       (let [scanned (check/scan tmp ".tickets" (droot tmp))]
         (is (= 1 (count (:tickets scanned))))
@@ -1127,6 +1127,69 @@
     (testing "a ticket with no id is left to missing_required_field"
       (is (= [] (issues-of (run-with [(assoc-in (at "x" "notes.md") [:frontmatter :id] nil)])
                            :filename_id_mismatch))))))
+
+(deftest filename-not-id-shaped-test
+  (let [at (fn [mk id fname] (assoc (mk id "open" [] :title "T")
+                                    :path (str "/tmp/fake/" fname)))]
+    (testing "a file named for a knot-shaped id, live or archive, is clean"
+      (is (= [] (issues-of (run-with [(at ticket "kno-01abc0000001" "kno-01abc0000001--t.md")
+                                      (at archived-ticket "kno-01abc0000002" "kno-01abc0000002.md")])
+                           :filename_not_id_shaped))))
+
+    (testing "a hand-made id under its own name is a warning naming the file"
+      (let [[issue :as issues] (issues-of (run-with [(at ticket "notes" "notes.md")])
+                                          :filename_not_id_shaped)]
+        (is (= 1 (count issues)))
+        (is (= :warning (:severity issue)))
+        (is (= ["notes"] (:ids issue)))
+        (is (= "/tmp/fake/notes.md" (:path issue)))
+        (is (= (str "notes.md is not named for a knot-shaped id, which turns filename id "
+                    "lookup off for every ticket in the project; give the ticket a "
+                    "knot-shaped id, update the tickets that reference it, and name the "
+                    "file for the new id")
+               (:message issue)))))
+
+    (testing "an archived file is warned about too"
+      (is (= 1 (count (issues-of (run-with [(at archived-ticket "notes" "notes.md")])
+                                 :filename_not_id_shaped)))))
+
+    (testing "a ticket with a knot-shaped id under a hand-made name is told to rename the file"
+      (let [result (run-with [(at ticket "kno-01abc0000001" "notes.md")])
+            [issue] (issues-of result :filename_not_id_shaped)]
+        (is (= (str "notes.md is not named for a knot-shaped id, which turns filename id "
+                    "lookup off for every ticket in the project; rename it to "
+                    "kno-01abc0000001--<slug>.md")
+               (:message issue)))
+        (is (= 1 (count (issues-of result :filename_id_mismatch))))))
+
+    (testing "a project of hand-made ids gets one warning per file and no error"
+      (let [result (run-with [(at ticket "a" "a.md") (at ticket "b" "b--slug.md")])]
+        (is (= #{"/tmp/fake/a.md" "/tmp/fake/b--slug.md"}
+               (set (map :path (issues-of result :filename_not_id_shaped)))))
+        (is (= 2 (count (issues-of result :filename_not_id_shaped))))
+        (is (not-any? #(= :error (:severity %)) (:issues result)))))
+
+    (testing "a ticket with no id is left to missing_required_field"
+      (is (= [] (issues-of (run-with [(assoc-in (at ticket "x" "notes.md") [:frontmatter :id] nil)])
+                           :filename_not_id_shaped))))))
+
+(deftest filename-not-id-shaped-scan-test
+  (testing "a hand-made notes.md beside knot-named tickets is reported by a real scan"
+    (with-tmp tmp
+      (let [tdir (fs/path tmp ".tickets")]
+        (spit-ticket! (fs/path tdir "kno-01abc0000001--first.md")
+                      "id: kno-01abc0000001\ntitle: First\nstatus: open\n" "")
+        (spit-ticket! (fs/path tdir "kno-01abc0000002--second.md")
+                      "id: kno-01abc0000002\ntitle: Second\nstatus: open\n" "")
+        (let [clean (check/run (assoc (check/scan tmp ".tickets" (droot tmp)) :config default-config))]
+          (is (= [] (issues-of clean :filename_not_id_shaped))))
+        (spit-ticket! (fs/path tdir "notes.md")
+                      "id: notes\ntitle: Hand-made notes ticket\nstatus: open\n" "hand-made\n")
+        (let [result (check/run (assoc (check/scan tmp ".tickets" (droot tmp)) :config default-config))
+              issues (issues-of result :filename_not_id_shaped)]
+          (is (= 1 (count issues)))
+          (is (= "notes.md" (str (fs/file-name (:path (first issues))))))
+          (is (not-any? #(= :error (:severity %)) (:issues result))))))))
 
 (deftest duplicate-id-test
   (testing "every file holding one ticket id, live or archive, is named in one error"
