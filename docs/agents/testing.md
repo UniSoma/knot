@@ -40,6 +40,10 @@ git worktree remove /tmp/knot-base
 
 The `-cp` code wins over this checkout's `src`. Keep `resources` on it: `help` topics and the skill load from there.
 
+## Scripted repros
+
+`add-note`, `document add` and `document replace` take their body from the text argument, else from stdin when stdin is not a TTY, else from the editor. An agent's shell gives knot a stdin that is not a TTY, so without a text argument these commands wait for stdin and the call hangs. Pass `</dev/null` to every knot call in a repro script: an empty stdin gives an empty body. `create` and `update` take their body from flags and never read stdin.
+
 ## The benchmark project
 
 The cost numbers on tickets ("on proj-5000") are measured on a generated project:
