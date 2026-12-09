@@ -994,13 +994,45 @@
         (is (not (fs/exists? created))
             "live-directory file should be removed by archive auto-move"))))
 
-  (testing "status-cmd allows arbitrary status names (any-to-any in v0)"
+  (testing "status-cmd and update-cmd refuse a target not in :statuses and write nothing"
     (with-tmp tmp
       (let [created (cli/create-cmd (ctx tmp) {:title "T"})
             id      (id-of-created created "t")
-            _       (cli/status-cmd (ctx tmp) {:id id :status "review"})
-            loaded  (store/load-one tmp ".tickets" id)]
-        (is (= "review" (get-in loaded [:frontmatter :status]))))))
+            before  (slurp created)]
+        (doseq [[label f] [["status" #(cli/status-cmd (ctx tmp) {:id id :status "review"})]
+                           ["update --status" #(cli/update-cmd (ctx tmp) {:id id :status "review"})]]]
+          (let [e (try (f) nil (catch clojure.lang.ExceptionInfo e e))]
+            (is (= :unknown-status (:invalid-argument (ex-data e))) label)
+            (is (str/includes? (str (ex-message e))
+                               (pr-str ["open" "in_progress" "deferred" "closed"]))
+                (str label ": the message names the allowed statuses"))))
+        (is (= before (slurp created))))))
+
+  (testing "a ticket in an unlisted status can move to a listed one"
+    (with-tmp tmp
+      (doseq [[label slug f] [["status" "a" #(cli/status-cmd (ctx tmp) {:id % :status "in_progress"})]
+                              ["update --status" "b" #(cli/update-cmd (ctx tmp) {:id % :status "in_progress"})]]]
+        (let [created (cli/create-cmd (ctx tmp) {:title slug})
+              id      (id-of-created created slug)
+              _       (spit created (str/replace (slurp created) "status: open" "status: review"))
+              _       (f id)]
+          (is (= "in_progress" (get-in (store/load-one tmp ".tickets" id) [:frontmatter :status]))
+              label)))))
+
+  (testing "close and reopen are refused when their fallback target is not in :statuses"
+    (with-tmp tmp
+      (let [created (cli/create-cmd (ctx tmp) {:title "T"})
+            id      (id-of-created created "t")
+            before  (slurp created)]
+        (doseq [[label f] [["close" #(cli/close-cmd (assoc (ctx tmp)
+                                                           :statuses ["open" "in_progress" "done"]
+                                                           :terminal-statuses #{})
+                                                    {:id id})]
+                           ["reopen" #(cli/reopen-cmd (assoc (ctx tmp) :statuses ["in_progress" "closed"] :deferred-status nil)
+                                                      {:id id})]]]
+          (let [e (try (f) nil (catch clojure.lang.ExceptionInfo e e))]
+            (is (= :unknown-status (:invalid-argument (ex-data e))) label)))
+        (is (= before (slurp created))))))
 
   (testing "status-cmd returns nil when no ticket matches the id"
     (with-tmp tmp

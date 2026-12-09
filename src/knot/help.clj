@@ -351,7 +351,8 @@
                   {:name :force :coerce :boolean :default false
                    :desc "Bypass the acceptance, open-children and required-documents gates. When a gate fires on an active→terminal transition, --summary is required (the override leaves a record); on *→active transitions, --summary is not required. With no gate to bypass, --force is a no-op."}
                   {:name :json :coerce :boolean :desc "Emit a JSON envelope instead of the saved path."}]
-    :notes       ["A move into the deferred status, or from it back to the intake status, cascades down :parent to the live descendants and is refused while one is in the active status. See `knot help lifecycle`."
+    :notes       ["The new status must be listed in .knot.edn's :statuses (`knot info` shows them); any other is refused with invalid_argument and nothing is written. A ticket already in an unlisted status can still move to a listed one."
+                  "A move into the deferred status, or from it back to the intake status, cascades down :parent to the live descendants and is refused while one is in the active status. See `knot help lifecycle`."
                   summary-fragment-note]
     :examples    [{:cmd "knot status kno-01abc in_progress"
                    :note "Move a ticket into in_progress."}
@@ -395,6 +396,7 @@
     :notes       ["--external-ref appends here, unlike `knot update --external-ref`, which replaces the whole list. The status change, the --summary note and the ref land in one write."
                   "git:<sha> is the convention for the commit that closed the ticket. knot stores the string verbatim: it does not parse it, verify the sha, or read git HEAD for you."
                   "Re-recording a ref the ticket already carries is a no-op. Use `knot update --remove-external-ref` to take one back."
+                  "With no terminal status configured, close falls back to \"closed\"; when :statuses doesn't list it, close is refused with invalid_argument and nothing is written."
                   summary-fragment-note]
     :examples    [{:cmd "knot close kno-01abc --summary \"Shipped in v1.2\""
                    :note "Close with a summary."}
@@ -409,7 +411,8 @@
     :args        [{:name "id" :required true}]
     :restrict?   true
     :flags       [{:name :json :coerce :boolean :desc "Emit a JSON envelope instead of the saved path."}]
-    :notes       ["Reopening a deferred ticket undefers it, and the move cascades down :parent like `undefer`. See `knot help lifecycle`."]
+    :notes       ["Reopening a deferred ticket undefers it, and the move cascades down :parent like `undefer`. See `knot help lifecycle`."
+                  "With no intake status configured, reopen falls back to \"open\"; when :statuses doesn't list it, reopen is refused with invalid_argument and nothing is written."]
     :examples    [{:cmd "knot reopen kno-01abc"
                    :note "Reopen a closed ticket."}]}
 
@@ -684,6 +687,7 @@
                   "--ac and --remove-ac read an all-digits value as a 1-based ordinal into the acceptance list, the number `knot show` prints beside each criterion; anything else is an exact title. No prefix matching."
                   "Ordinals resolve against the list as it stands at that step of the apply order (add -> flip and retitle -> remove), so --add-ac \"new\" --ac <last> --done flips the criterion just added."
                   "A criterion whose title is all digits is reachable only by its own ordinal — the ordinal reading wins. Retitle it with --ac <n> --retitle to address it by name."
+                  "--status must name a status listed in .knot.edn's :statuses (`knot info` shows them); any other is refused with invalid_argument and nothing is written."
                   "--status into the deferred status, or from it back to the intake status, cascades down :parent to the live descendants and is refused while one is in the active status. See `knot help lifecycle`."
                   "On a ticket whose body already ends inside an open fence, --description and --design are refused before any write: the fence swallows every section after it. Close it with --body."
                   summary-fragment-note]

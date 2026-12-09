@@ -745,6 +745,17 @@
     (save-cascade! resolved cascade)
     saved))
 
+(defn- require-listed-status!
+  "Throw the `invalid_argument` refusal when `statuses` doesn't list
+   `status`. Callers run it before any write."
+  [statuses status]
+  (when-not (some #{status} statuses)
+    (throw (ex-info (str (pr-str status) " is not one of :statuses "
+                         (pr-str (vec statuses)))
+                    {:invalid-argument :unknown-status
+                     :status           status
+                     :statuses         (vec statuses)}))))
+
 (defn status-cmd
   "Transition the ticket whose id is `(:id opts)` (full or partial) to
    `(:status opts)`. The resolver canonicalizes the id before save so
@@ -779,6 +790,8 @@
    (`plan-cascade`), and throws before any write while a descendant is
    in the active status.
 
+   A target not listed in `:statuses` throws before any file is written.
+
    With `:json? true`, returns a v0.3 success-envelope JSON string
    wrapping the post-mutation ticket under `:data` instead of the saved
    path. When the new status is in `:terminal-statuses`, the envelope
@@ -787,8 +800,9 @@
    matches (json mode does not change the not-found contract; the
    handler emits the envelope)."
   [ctx {:keys [id status summary json?] :as opts}]
-  (let [{:keys [project-root tickets-dir terminal-statuses] :as resolved}
+  (let [{:keys [project-root tickets-dir statuses terminal-statuses] :as resolved}
         (resolve-ctx ctx)]
+    (require-listed-status! statuses status)
     (when (and (some? summary)
                (not (contains? (or terminal-statuses #{}) status)))
       (throw (ex-info (str "--summary is only valid on transitions to a "
@@ -813,7 +827,8 @@
 (defn close-cmd
   "Sugar for `status-cmd`: transition `(:id opts)` to the first status from
    the configured `:statuses` list that is also in `:terminal-statuses`.
-   Falls back to `closed` when neither key resolves a terminal status."
+   Falls back to `closed` when neither key resolves a terminal status;
+   `status-cmd` refuses that fallback when `:statuses` doesn't list it."
   [ctx opts]
   (let [{:keys [statuses terminal-statuses]} (resolve-ctx ctx)
         target (or (first-terminal-status statuses terminal-statuses)
@@ -824,7 +839,8 @@
   "Sugar for `status-cmd`: transition `(:id opts)` to the project's
    intake status — the first entry in `:statuses` that is not
    `:active-status`, the deferred status or in `:terminal-statuses`.
-   Falls back to `\"open\"` when no such status is configured. Reopening
+   Falls back to `\"open\"` when no such status is configured, which
+   `status-cmd` refuses when `:statuses` doesn't list it. Reopening
    a deferred ticket undefers it, with the cascade `status-cmd` applies.
    The `:closed` frontmatter key is cleared by `knot.store/save!`
    because the intake lane is non-terminal."
@@ -1528,7 +1544,8 @@
    all-digits value is a 1-based ordinal, anything else must match a
    title exactly. `:retitle` with a single `:ac` replaces that entry's
    title in place, keeping its position and `:done` state.
-   `(:status opts)` transitions the ticket's status in the same call;
+   `(:status opts)` transitions the ticket's status in the same call, and
+   is refused before any write when `:statuses` doesn't list it;
    the v0.3 acceptance gate fires *after* AC mutations so
    `--ac \"last\" --done --status closed` works in one shot. A
    `:status` move into the deferred status, or from it back to the
@@ -1566,9 +1583,11 @@
                              :add-external-ref :remove-external-ref)
   (validate-ac-delta-opts! opts)
   (validate-ac-opts! opts)
-  (let [{:keys [project-root tickets-dir active-status terminal-statuses
+  (let [{:keys [project-root tickets-dir statuses active-status terminal-statuses
                 docs-root required-docs now] :as resolved}
         (resolve-ctx ctx)]
+    (when (contains? opts :status)
+      (require-listed-status! statuses (:status opts)))
     (when (and (some? (:summary opts))
                (contains? opts :status)
                (not (contains? (or terminal-statuses #{}) (:status opts))))

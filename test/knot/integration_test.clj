@@ -5245,3 +5245,18 @@
           (is (contains? codes "filename_id_mismatch"))
           (is (= 1 (:exit (run-knot tmp "update" id "--add-tag" "hot"))))
           (is (= before (files tmp))))))))
+
+(deftest status-write-refuses-unlisted-target-test
+  (with-tmp tmp
+    (let [{:keys [out]} (run-knot tmp "create" "T")
+          id (id-of out "t")]
+      (doseq [args [["status" id "bogus" "--json"]
+                    ["update" id "--status" "bogus" "--json"]]]
+        (let [{:keys [exit out]} (apply run-knot tmp args)
+              parsed (json/parse-string (str/trim out) true)]
+          (is (= 1 exit) (str args))
+          (is (= "invalid_argument" (get-in parsed [:error :code])) (str args))
+          (is (str/includes? (get-in parsed [:error :message]) "in_progress") (str args))))
+      (let [{:keys [exit err]} (run-knot tmp "status" id "bogus")]
+        (is (= 1 exit))
+        (is (str/includes? err ":statuses"))))))

@@ -143,14 +143,17 @@
               "the error says how to turn deferral on")))
       (is (= before (snapshot tmp))))))
 
-(deftest status-deferred-with-deferral-off-does-not-cascade-test
-  (testing "regression: with deferral off, \"deferred\" is no status knot knows;
-            status writes it like any other unknown status, and nothing cascades"
+(deftest status-deferred-with-deferral-off-is-refused-test
+  (testing "regression: with deferral off, \"deferred\" is not in :statuses, so
+            status and update --status refuse it and write nothing"
     (with-tmp tmp
       (let [parent (mk! tmp "P" {} off)
-            child  (mk! tmp "C" {:parent parent} off)]
-        (cli/status-cmd (ctx tmp off) {:id parent :status "deferred"})
-        (is (= "open" (status-of tmp child)))))))
+            _child (mk! tmp "C" {:parent parent} off)
+            before (snapshot tmp)]
+        (doseq [[label f] [["status" #(cli/status-cmd (ctx tmp off) {:id parent :status "deferred"})]
+                           ["update --status" #(cli/update-cmd (ctx tmp off) {:id parent :status "deferred"})]]]
+          (is (= :unknown-status (:invalid-argument (ex-data (refusal f)))) label))
+        (is (= before (snapshot tmp)))))))
 
 (deftest cascade-refused-over-an-in-progress-descendant-test
   (doseq [[label f] [["defer"  (fn [c id] (cli/defer-cmd c {:ids [id]}))]
@@ -291,7 +294,8 @@
 (deftest views-unchanged-with-deferral-off-test
   (with-tmp tmp
     (let [a (mk! tmp "A" {} off)
-          _ (cli/status-cmd (ctx tmp off) {:id a :status "deferred"})]
+          f (str (first (fs/glob (fs/path tmp ".tickets") (str a "*.md"))))
+          _ (spit f (str/replace (slurp f) "status: open" "status: deferred"))]
       (is (= #{a} (ids-of (cli/view-cmd :list (ctx tmp off) {:json? true}))))
       (is (= #{a} (ids-of (cli/view-cmd :ready (ctx tmp off) {:json? true}))))
       (let [prime (:data (cheshire/parse-string
