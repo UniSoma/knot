@@ -219,9 +219,11 @@
 (defn- check-legacy-acceptance
   "Per-ticket warning: ticket body still contains a `## Acceptance
    Criteria` section that `migrate-ac` would lift into structured
-   frontmatter. Aligned with what `migrate-ac` actually fixes — uses
-   `parse-body-section`, so once the body is stripped the warning
-   self-clears and the surface is idempotent."
+   frontmatter. Uses `parse-body-section`, as `migrate-ac` does, so
+   once the body is stripped the warning self-clears and the surface is
+   idempotent. A body that ends inside an open code fence still warns here
+   (`migrate-ac` leaves it untouched), and `:open_fence` fires beside it
+   with the remedy."
   [_ctx ticket]
   (let [{:keys [id]} (:frontmatter ticket)
         body         (:body ticket)]

@@ -2280,8 +2280,12 @@
    lift the body's `## Acceptance Criteria` section into a frontmatter
    `:acceptance` list, strip the body section. Tickets with nothing
    to migrate are left untouched on disk so re-running is idempotent
-   and `:updated` is preserved for unchanged files. Returns
-   `{:migrated <n> :unchanged <n> :total <n>}`."
+   and `:updated` is preserved for unchanged files. A ticket with a section
+   to lift whose body ends inside an open code fence
+   (`acceptance/fence-blocks-migration?`) is left untouched too, counted
+   as unchanged and listed in `:skipped` as `{:id :fence}`, sorted by id,
+   `:fence` the line that opened the fence. Returns
+   `{:migrated <n> :unchanged <n> :total <n> :skipped [{:id :fence} ...]}`."
   [ctx _opts]
   (let [{:keys [project-root tickets-dir terminal-statuses docs-root now]}
         (resolve-ctx ctx)
@@ -2303,7 +2307,12 @@
                      {:now now :terminal-statuses terminal-statuses})))
     {:total     (count results)
      :migrated  (count (filter :changed? results))
-     :unchanged (count (remove :changed? results))}))
+     :unchanged (count (remove :changed? results))
+     :skipped   (vec (sort-by :id (for [{:keys [ticket]} results
+                                        :when (acceptance/fence-blocks-migration?
+                                               (:body ticket))]
+                                    {:id    (get-in ticket [:frontmatter :id])
+                                     :fence (ticket/open-fence (:body ticket))})))}))
 
 (defn- stub-config
   "Render a self-documenting `.knot.edn` stub with every known key present

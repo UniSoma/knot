@@ -6,13 +6,14 @@ type: bug
 priority: 2
 mode: afk
 created: '2026-12-08T21:23:30.600816605Z'
-updated: '2026-12-09T14:22:39.776840975Z'
+updated: '2026-12-09T15:12:42.243150601Z'
 closed: '2026-12-09T14:22:39.776840975Z'
 tags:
 - cli
 - settled
 links:
 - kno-01m9bj9ykgfs
+- kno-01m9dntar4b3
 acceptance:
 - title: 'close, status <id> <terminal>, update --status <terminal> and defer exit 1 and write nothing when --summary carries a # or ## line outside a fence or leaves a fence open'
   done: true

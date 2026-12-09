@@ -1502,12 +1502,15 @@
           (is (= [] (:links t))
               "after unlink, :links is the empty default vector")))))
 
-  (testing "migrate-ac --json — counts triple"
+  (testing "migrate-ac --json — counts and an empty skipped list"
     (with-tmp tmp
       (run-knot tmp "create" "Hello")
-      (let [{:keys [out]} (run-knot tmp "migrate-ac" "--json")
+      (let [{:keys [out exit]} (run-knot tmp "migrate-ac" "--json")
             envelope (parse-envelope out)
             data     (:data envelope)]
+        (is (zero? exit))
+        (is (true? (:ok envelope)))
+        (is (= [] (:skipped data)) "skipped is present and empty when no ticket is left untouched")
         (is (map? data))
         (is (integer? (:migrated data)))
         (is (integer? (:unchanged data)))
@@ -1515,7 +1518,28 @@
         (is (= (:total data) (+ (:migrated data) (:unchanged data)))
             "total == migrated + unchanged invariant")
         (is (not (contains? data :tickets))
-            "migrate-ac envelope is intentionally compact — counts only, no per-ticket payloads")))))
+            "migrate-ac envelope is intentionally compact — counts and skipped ids, no per-ticket payloads"))))
+
+  (testing "migrate-ac leaves a ticket whose section never closes its fence untouched, names it on stderr and exits 1"
+    (with-tmp tmp
+      (let [{c-out :out} (run-knot tmp "create" "Fenced")
+            id   (id-of c-out "fenced")
+            path (str (first (fs/glob (fs/path tmp ".tickets") (str id "--*.md"))))
+            _    (spit path (str "\n## Acceptance Criteria\n\n- [ ] one\n\n~~~\nopen\n\n"
+                                 "## Design\n\nkeep me\n")
+                       :append true)
+            before (slurp path)
+            plain  (run-knot tmp "migrate-ac")
+            json   (run-knot tmp "migrate-ac" "--json")
+            envelope (parse-envelope (:out json))]
+        (is (= 1 (:exit plain)))
+        (is (str/includes? (:err plain) id) "stderr names the skipped ticket")
+        (is (str/includes? (:err plain) "~~~") "stderr names the open fence")
+        (is (= before (slurp path)) "the ticket file is byte-identical")
+        (is (= 1 (:exit json)))
+        (is (str/includes? (:err json) id) "stderr names the skipped ticket under --json too")
+        (is (false? (:ok envelope)))
+        (is (= {:migrated 0 :unchanged 1 :total 1 :skipped [id]} (:data envelope)))))))
 
 (deftest envelope-invariants-mutating-commands-test
   ;; Pin AC#1: schema_version=1, ok present, data XOR error for every

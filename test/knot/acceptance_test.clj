@@ -171,6 +171,12 @@
     (let [ticket {:frontmatter {:id "kno-A" :title "T"
                                 :acceptance [{:title "x" :done true}]}
                   :body        "## Description\n\nD.\n"}]
+      (is (= ticket (acceptance/migrate-ticket ticket)))))
+
+  (testing "leaves a body untouched when a code fence opened in the section is never closed"
+    (let [ticket {:frontmatter {:id "kno-A" :title "T"}
+                  :body        (str "## Acceptance Criteria\n\n- [ ] one\n\n~~~\nopen\n\n"
+                                    "## Design\n\nkeep me\n")}]
       (is (= ticket (acceptance/migrate-ticket ticket))))))
 
 (deftest resolve-index-test

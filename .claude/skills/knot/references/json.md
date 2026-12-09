@@ -33,13 +33,15 @@ Stable invariants:
 
 ### The `ok` discriminator
 
-`ok` mirrors *the outcome of the request*, not "did the command run". `knot check` is the one exception: its `ok` is
-a *health verdict* on the project, so `knot check --json` on a project with integrity errors emits `ok: false`
-co-emitted with `data`:
+`ok` mirrors *the outcome of the request*, not "did the command run". Two commands pair `ok: false` with `data`.
+`knot check`'s `ok` is a *health verdict* on the project, so `knot check --json` on a project with integrity errors
+emits `ok: false` beside `data`:
 
 ```json
 {"schema_version": 1, "ok": false, "data": {"issues": [...], "scanned": {...}}}
 ```
+
+`knot migrate-ac --json` emits `ok: false` with its counts when `data.skipped` names a ticket it left untouched.
 
 The plain rule (`ok: false` ↔ `error` slot, no `data`) still holds for `check`'s *cannot-scan* exit-2 case
 (`no_project` / `config_invalid`).
@@ -230,7 +232,7 @@ Optional keys:
 | `add-note <id> "<text>"`      | `ticket`                                                | yes   | —           | `data.body` includes the new note.                                                                                                                                                                                                          |
 | `update <id> [flags…]`        | `ticket`                                                | yes   | conditional | `meta.archived_to` iff the resulting `data.status` is terminal — including a field-only update to an archived ticket.                                                                                                                       |
 | `delete <id>` (+ `--cascade`) | `{deleted: {id, path}, cleaned: [{id, fields: […]}], documents: […]}`   | n/a   | —           | Without `--cascade`, `cleaned` and `documents` are `[]`, and a delete blocked by a referrer or an owned document emits `has_incoming_refs` instead. With it, `cleaned` lists every rewritten referrer, alphabetical by id, `fields` as a string vector, and `documents` lists the ids of the documents removed after the ticket.                                          |
-| `migrate-ac`                  | `{migrated, unchanged, total}`                          | n/a   | —           | One-shot legacy migration; `total == migrated + unchanged`.                                                                                                                                                                                 |
+| `migrate-ac`                  | `{migrated, unchanged, total, skipped}`                 | n/a   | —           | One-shot legacy migration; `total == migrated + unchanged`. `skipped` lists the ids of tickets left untouched because the body ends inside an open code fence (each also counted in `unchanged`); when it is non-empty the envelope is `ok: false` beside `data` and the exit is 1. |
 | `skill install [<dir>]`       | `{dir, files}`                                          | n/a   | —           | `dir` is the absolute install directory; `files` lists the written files as paths relative to it, in write order. Every install overwrites those files.                                                                                       |
 
 ### `info` shape
@@ -296,7 +298,7 @@ its presence.
 | `child_of_deferred`        | warning  | A live ticket that isn't deferred has a deferred parent. `knot defer <id>` parks it with its umbrella.      |
 | `depends_on_deferred`      | warning  | A live ticket that isn't deferred has a deferred ticket in its `:deps`, so it stays blocked until that one closes. |
 | `acceptance_invalid`       | error    | A frontmatter `:acceptance` entry is malformed (non-map, missing `:title` or `:done`).                    |
-| `legacy_acceptance_section` | warning | A body still carries a `## Acceptance Criteria` section; `knot migrate-ac` lifts it into frontmatter, after which the warning self-clears. |
+| `legacy_acceptance_section` | warning | A body still carries a `## Acceptance Criteria` section; `knot migrate-ac` lifts it into frontmatter, after which the warning self-clears. On a body that ends inside an open code fence, `knot migrate-ac` leaves the ticket untouched and the warning stays until the fence is closed. |
 | `reserved_section`         | warning  | A body carries a `## Blockers`, `## Blocking`, `## Children`, or `## Linked` heading that `show` renders from fields. `## Documents` has its own code — see `legacy_documents_section`. |
 | `duplicate_section`        | warning  | A body carries the same `## ` heading more than once; the copies concatenate, so nothing downstream shows it. |
 | `open_fence`               | warning  | A body ends with a fenced code block still open, usually after `knot edit` or a hand edit; the fence swallows every section after it. Add the closing fence. |

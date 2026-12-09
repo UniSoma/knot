@@ -1188,22 +1188,34 @@
   "Handle `knot migrate-ac`. One-shot v0.3 migration: lifts every
    ticket's body `## Acceptance Criteria` section into a frontmatter
    `:acceptance` list and strips the section. Idempotent — running it
-   again on a migrated project is a no-op. Hidden from `knot help`
+   again on a migrated project is a no-op. A ticket left untouched
+   because its body ends inside an open code fence is named on stderr, and
+   the run exits 1 (`ok: false` beside `data` under `--json`). Hidden from `knot help`
    (not present in `command-order`); discoverable via `knot help
    migrate-ac` or release notes."
   [argv]
   (let [{:keys [opts]} (bcli/parse-args argv (spec :migrate-ac))
         json? (boolean (:json opts))
-        {:keys [migrated unchanged total]}
+        {:keys [migrated unchanged total skipped]}
         (cli/migrate-ac-cmd (discover-ctx) {})]
     (if json?
       (println-out (output/envelope-str
                     (array-map :migrated  migrated
                                :unchanged unchanged
-                               :total     total)))
+                               :total     total
+                               :skipped   (mapv :id skipped))
+                    {:ok? (empty? skipped)}))
       (println-out (str "Migrated " migrated " ticket"
                         (when-not (= 1 migrated) "s")
-                        " (" unchanged " unchanged, " total " total).")))))
+                        " (" unchanged " unchanged, " total " total).")))
+    (doseq [{:keys [id fence]} skipped]
+      (binding [*out* *err*]
+        (println (str "knot migrate-ac: left " id " untouched: code fence opened at '"
+                      fence "' is never closed, so stripping its '## Acceptance "
+                      "Criteria' section could delete the sections after the fence; "
+                      "close the fence with `knot update --body` or `knot edit`, "
+                      "then re-run"))))
+    (when (seq skipped) (System/exit 1))))
 
 (defn- edit-handler
   "Handle `knot edit <id>`."

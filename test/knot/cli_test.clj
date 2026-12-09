@@ -6114,7 +6114,28 @@ Restart the daemon.
                  "## Acceptance Criteria\n\n- [x] archived-item\n"))
       (let [result (cli/migrate-ac-cmd (ctx tmp) {})]
         (is (= 2 (:migrated result))
-            "both live and archived tickets get migrated")))))
+            "both live and archived tickets get migrated"))))
+
+  (testing "a ticket whose section leaves a code fence open is left untouched and listed in :skipped"
+    (with-tmp tmp
+      (fs/create-dirs (fs/path tmp ".tickets"))
+      (let [open-path (str (fs/path tmp ".tickets" "kno-01a--open.md"))
+            open-src  (str "---\nid: kno-01a\ntitle: Open\nstatus: open\n---\n\n"
+                           "## Acceptance Criteria\n\n- [ ] one\n\n~~~\nopen\n\n"
+                           "## Design\n\nkeep me\n")]
+        (spit open-path open-src)
+        (spit (str (fs/path tmp ".tickets" "kno-01b--fine.md"))
+              (str "---\nid: kno-01b\ntitle: Fine\nstatus: open\n---\n\n"
+                   "## Acceptance Criteria\n\n- [ ] two\n"))
+        (let [result (cli/migrate-ac-cmd (ctx tmp) {})]
+          (is (= {:total 2 :migrated 1 :unchanged 1
+                  :skipped [{:id "kno-01a" :fence "~~~"}]}
+                 result))
+          (is (= open-src (slurp open-path))
+              "the skipped ticket's file is byte-identical")
+          (is (= [{:title "two" :done false}]
+                 (:acceptance (:frontmatter (store/load-one tmp ".tickets" "kno-01b"))))
+              "the other ticket is migrated in the same run"))))))
 
 (deftest component-filter-cli-test
   (testing "--component on list isolates the seed's live component, excludes the rest"

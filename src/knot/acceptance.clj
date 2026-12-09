@@ -139,13 +139,24 @@
           :else             tail))
       body*)))
 
+(defn fence-blocks-migration?
+  "True when `body` has an `## Acceptance Criteria` section to lift but
+   ends inside an open code fence, wherever the fence opens. When it
+   opens in that section, every `## ` line after it is fenced content,
+   so the section runs to the end of the body and stripping it would
+   delete every section after the fence."
+  [body]
+  (boolean (and (parse-body-section body) (ticket/open-fence body))))
+
 (defn migrate-ticket
   "Lift the body's `## Acceptance Criteria` section into a frontmatter
    `:acceptance` list and strip the section from the body. Returns the
-   input unchanged when the body has no AC section to lift — already-
-   migrated tickets pass through untouched (idempotent)."
+   input unchanged when the body has no AC section to lift or when
+   `fence-blocks-migration?` holds; an already-migrated ticket passes
+   through untouched (idempotent)."
   [{:keys [frontmatter body] :as ticket}]
-  (if-let [parsed (parse-body-section body)]
+  (if-let [parsed (when-not (fence-blocks-migration? body)
+                    (parse-body-section body))]
     (-> ticket
         (assoc :frontmatter (assoc frontmatter :acceptance parsed))
         (assoc :body (strip-body-section body)))

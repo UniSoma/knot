@@ -200,8 +200,9 @@
    `{schema_version: 1, ok: true, data: <data>}`.
 
    With `{:ok? false}`, emits the same shape but with `ok: false` —
-   reserved for commands like `knot check` whose `ok` flag mirrors a
-   health verdict and so may coexist with a `data` slot. (The
+   reserved for commands whose `ok: false` keeps a `data` slot: `knot
+   check`, whose `ok` flag mirrors a health verdict, and `knot
+   migrate-ac`, when it left a ticket untouched. (The
    error-only envelope produced by `error-envelope-str` does NOT carry
    `:data`; this 2-arity extension is the only path to `ok:false +
    data`.)
