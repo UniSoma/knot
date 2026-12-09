@@ -44,3 +44,7 @@ A close summary on such a commit says "Tickets only; no gate run."
 ## Door sweep slots
 
 - **Probe limits**: the skeptic runs crafted input against a temp-dir project, never against this repo's `.tickets/`. Tests that drive mutating commands do the same (see [testing.md](testing.md)).
+
+## CONTEXT.md
+
+A landing may rewrite a `CONTEXT.md` line that its change makes false, so that the line matches a decision the user settled (on the ticket or in an ADR). A new glossary term, or a changed meaning the user has not settled, still goes to the user.
