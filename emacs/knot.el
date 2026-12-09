@@ -2793,23 +2793,62 @@ opening the same id's capture from another worktree."
     (format "*knot-%s: %s%s · %s*" label project
             (or (knot-info--worktree-suffix info) "") id)))
 
+(defun knot--fence-opener (line)
+  "Return (CHAR . LENGTH) for the code fence LINE opens, or nil.
+CommonMark's rule: three or more backticks or tildes, indented at
+most three spaces; a backtick fence's info string holds no backtick."
+  (when (string-match "\\` \\{0,3\\}\\(`\\{3,\\}\\|~\\{3,\\}\\)\\(.*\\)\\'" line)
+    (let ((run (match-string 1 line))
+          (info (match-string 2 line)))
+      (unless (and (eq (aref run 0) ?`) (string-search "`" info))
+        (cons (aref run 0) (length run))))))
+
+(defun knot--fence-closes-p (fence line)
+  "Return non-nil when LINE closes FENCE, a (CHAR . LENGTH) opener.
+LINE closes it with a run of CHAR at least LENGTH long, indented at
+most three spaces, with only whitespace after."
+  (and (string-match "\\` \\{0,3\\}\\(`\\{3,\\}\\|~\\{3,\\}\\)[ \t]*\\'" line)
+       (eq (aref (match-string 1 line) 0) (car fence))
+       (>= (length (match-string 1 line)) (cdr fence))))
+
+(defun knot--search-forward-unfenced (regexp)
+  "Move to the next line, from point on, that REGEXP matches outside a fence.
+REGEXP is matched with `looking-at' at each line start; a line inside
+a fenced code block never matches, and fence delimiter lines count as
+fenced.  Point must start at a line start outside any fence.  On a
+match, leave point at the line's start with the match data set and
+return point; otherwise leave point at the end of the buffer and
+return nil."
+  (let (fence found)
+    (while (and (not found) (not (eobp)))
+      (let ((line (buffer-substring-no-properties (point) (line-end-position))))
+        (cond
+         (fence (when (knot--fence-closes-p fence line) (setq fence nil)))
+         ((setq fence (knot--fence-opener line)))
+         ((looking-at regexp) (setq found (point)))))
+      (unless found (forward-line 1)))
+    found))
+
 (defun knot-capture--extract-section (body section)
-  "Extract the SECTION subtree from a markdown BODY string.
+  "Extract the SECTION section's content from a markdown BODY string.
 SECTION is a heading name (e.g. \"Description\").  Returns the
-content between `## SECTION' and the next `^## ' header, with
-trailing whitespace trimmed.  Returns the empty string when
-SECTION is not present."
+content between `## SECTION' and the next `## ' line, with trailing
+whitespace trimmed; a heading line inside a fenced code block is
+content, not a heading.  Returns the empty string when SECTION is
+not present."
   (if (and body (stringp body))
-      (let ((case-fold-search nil)
-            (pattern (concat "^## " (regexp-quote section) "[ \t]*\n+")))
-        (if (string-match pattern body)
-            (let* ((start (match-end 0))
-                   (rest  (substring body start))
-                   (end   (if (string-match "^## " rest)
-                              (match-beginning 0)
-                            (length rest))))
-              (string-trim-right (substring rest 0 end)))
-          ""))
+      (with-temp-buffer
+        (insert body)
+        (goto-char (point-min))
+        (let ((case-fold-search nil))
+          (if (knot--search-forward-unfenced
+               (concat "## " (regexp-quote section) "[ \t]*\n+"))
+              (let ((start (match-end 0)))
+                (goto-char start)
+                (knot--search-forward-unfenced "## ")
+                (string-trim-right
+                 (buffer-substring-no-properties start (point))))
+            "")))
     ""))
 
 (defun knot-capture--make-refresh-callback (origin)
@@ -3700,8 +3739,8 @@ so a backed-out infix doesn't reach the CLI."
 Used by `knot-create' post-commit so the new show buffer parks point
 where the user would start writing the body."
   (goto-char (point-min))
-  (when (re-search-forward "^## Description\\b" nil t)
-    (beginning-of-line)))
+  (unless (knot--search-forward-unfenced "## Description\\b")
+    (goto-char (point-min))))
 
 (defun knot-create--run (argv)
   "Run `knot create' with ARGV and drop into the new ticket's show buffer.

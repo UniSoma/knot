@@ -993,5 +993,60 @@ BODY sees `prompts' as `knot-test--with-prompts' does and
                 (alist-get "z" (alist-get map knot-evil--bindings)
                            nil nil #'equal)))))
 
+(ert-deftest knot-test-extract-section-ignores-fenced-heading-lines ()
+  (should (equal "intro\n```\n## not a heading\n```\nafter"
+                 (knot-capture--extract-section
+                  "## Description\n\nintro\n```\n## not a heading\n```\nafter\n\n## Notes\n\nn\n"
+                  "Description")))
+  (should (equal "~~~~ lang\n## not a heading\n~~~~\nafter"
+                 (knot-capture--extract-section
+                  "## Description\n\n~~~~ lang\n## not a heading\n~~~~\nafter\n## Notes\n"
+                  "Description"))))
+
+(ert-deftest knot-test-extract-section-skips-fenced-section-heading ()
+  (let ((body "## Design\n\n```\n## Description\nfake\n```\n\n## Description\n\nreal\n"))
+    (should (equal "real" (knot-capture--extract-section body "Description")))
+    (should (equal "```\n## Description\nfake\n```"
+                   (knot-capture--extract-section body "Design")))))
+
+(ert-deftest knot-test-extract-section-fence-opening-and-closing-rules ()
+  ;; A shorter run, or a run of the other character, leaves the fence open.
+  (should (equal "````\n```\n## inside\n~~~~\n````\nend"
+                 (knot-capture--extract-section
+                  "## Description\n\n````\n```\n## inside\n~~~~\n````\nend\n## Notes\n"
+                  "Description")))
+  ;; A longer run of the same character closes it.
+  (should (equal "```\n## inside\n`````"
+                 (knot-capture--extract-section
+                  "## Description\n\n```\n## inside\n`````\n## Notes\n"
+                  "Description")))
+  ;; A fence never closed runs to the end of the body.
+  (should (equal "```\n~~~\n## still inside"
+                 (knot-capture--extract-section
+                  "## Description\n\n```\n~~~\n## still inside\n"
+                  "Description")))
+  ;; Four spaces of indent, or a backtick in a backtick fence's info
+  ;; string, opens no fence.
+  (should (equal "    ```"
+                 (knot-capture--extract-section
+                  "## Description\n\n    ```\n## Notes\n" "Description")))
+  (should (equal "``` a`b"
+                 (knot-capture--extract-section
+                  "## Description\n\n``` a`b\n## Notes\n" "Description"))))
+
+(ert-deftest knot-test-goto-description-skips-fenced-heading ()
+  (with-temp-buffer
+    (insert "header\n```\n## Description\n```\n\n## Description\n\nbody\n")
+    (knot-show--goto-description)
+    (should (= 6 (line-number-at-pos)))
+    (should (looking-at "## Description\n\nbody"))))
+
+(ert-deftest knot-test-goto-description-only-fenced-heading-goes-to-point-min ()
+  (with-temp-buffer
+    (insert "header\n```\n## Description\n```\n")
+    (goto-char (point-max))
+    (knot-show--goto-description)
+    (should (= (point-min) (point)))))
+
 (provide 'knot-test)
 ;;; knot-test.el ends here
