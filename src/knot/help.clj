@@ -834,7 +834,7 @@
                    :desc "Emit a JSON envelope (the new document's metadata) instead of the saved path."}]
     :notes       ["The body arrives by the same layered input as a note: the text argument wins; otherwise stdin when stdin is not a tty; otherwise $VISUAL/$EDITOR."
                   "A blank body is a valid empty document, not a cancellation — unlike a note, a document has somewhere to live."
-                  "A document body is opaque: the ## heading rules that guard ticket bodies do not apply to it."]
+                  "A document body is opaque: the ## heading rules that guard ticket bodies do not apply to it, and the editor keeps every line you save except the two header lines it writes and the blank line after them."]
     :examples    [{:cmd "knot document add kno-01abc --title \"Rollout plan\" --type plan \"step one\""
                    :note "Attach a plan with an inline body."}
                   {:cmd "knot document add kno-01abc --title \"Design\" < design.md"
@@ -875,7 +875,8 @@
                    :desc "Emit a JSON envelope (the replaced document's metadata) instead of the saved path."}]
     :notes       ["This is a replace, not a merge: --title and --type are both required, and the body is replaced by whatever the layered input resolves to. Nothing is carried over from the stored document except its id, its owning ticket and its creation timestamp."
                   "A selector matching no document is refused. replace never creates — that is `knot document add`."
-                  "A retitle does not rename the file; the filename slug is recovered from the existing file, exactly as it is for tickets."]
+                  "A retitle does not rename the file; the filename slug is recovered from the existing file, exactly as it is for tickets."
+                  "From the editor, the body is every line you save except the two header lines it writes and the blank line after them; # lines are kept, unlike in add-note."]
     :examples    [{:cmd "knot document replace kno-01m2s4ecygyc-d7f3k --title \"Rollout plan v2\" --type plan \"new body\""
                    :note "Replace the whole document."}]
     :exit-codes  [{:code 0 :when "document replaced"}

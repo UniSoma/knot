@@ -6,13 +6,14 @@ type: bug
 priority: 3
 mode: afk
 created: '2026-12-08T20:41:36.102961059Z'
-updated: '2026-12-09T14:48:17.175809289Z'
+updated: '2026-12-09T15:30:45.451838066Z'
 closed: '2026-12-09T14:48:17.175809289Z'
 tags:
 - cli
 - settled
 links:
 - kno-01m9bj9ykgfs
+- kno-01m9dpvcjcry
 acceptance:
 - title: 'A # line inside a fenced code block in an editor-composed note is kept'
   done: true

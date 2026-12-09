@@ -967,20 +967,54 @@
       (throw (ex-info (str "editor exited with status " exit)
                       {:editor editor :exit exit})))))
 
+(defn- edit-temp-file!
+  "Write `initial` to a new temp `.md` file named with `prefix`, run the
+   resolved editor on it and return the text it saved. The temp file is
+   deleted whatever the editor's exit status."
+  [prefix initial]
+  (let [editor (cli/resolve-editor (System/getenv))
+        tmp    (fs/create-temp-file {:prefix prefix :suffix ".md"})]
+    (try
+      (spit (str tmp) initial)
+      (spawn-editor! editor (str tmp))
+      (slurp (str tmp))
+      (finally (fs/delete-if-exists tmp)))))
+
 (defn- editor-fn-for-note
   "Return an editor-fn that opens a temp file pre-filled with the editor
    header and a context line, lets the user edit, then returns the file
-   contents with comment lines stripped. The temp file is cleaned up
-   regardless of editor exit status."
+   contents with comment lines stripped."
   []
   (fn [ctx-line]
-    (let [editor (cli/resolve-editor (System/getenv))
-          tmp    (fs/create-temp-file {:prefix "knot-note-" :suffix ".md"})]
-      (try
-        (spit (str tmp) (str editor-header "# " ctx-line "\n\n"))
-        (spawn-editor! editor (str tmp))
-        (strip-editor-comments (slurp (str tmp)))
-        (finally (fs/delete-if-exists tmp))))))
+    (strip-editor-comments
+     (edit-temp-file! "knot-note-" (str editor-header "# " ctx-line "\n\n")))))
+
+(def ^:private document-editor-header
+  "# knot removes these two lines if left unchanged; everything below them is the document body.")
+
+(defn- remove-header-lines
+  "Return `s` without `lines` at its start and up to one blank line after
+   them, when `s` starts with each line as written (`\\n` or `\\r\\n`
+   endings); otherwise return `s` whole."
+  [lines s]
+  (str/replace-first
+   s
+   (re-pattern (str "\\A" (str/join "\\r?\\n" (map #(java.util.regex.Pattern/quote %) lines))
+                    "(?:\\r?\\n|\\z)(?:\\r?\\n)?"))
+   ""))
+
+(defn- editor-fn-for-document
+  "Return an editor-fn for a document body: it opens a temp file headed by
+   two lines (a notice and the context line) and a blank line, and returns
+   everything the user saved below them, or the whole file when the user
+   edited a header line. A document body is opaque, so no other line is
+   read as a comment."
+  []
+  (fn [ctx-line]
+    (let [header [document-editor-header (str "# " ctx-line)]]
+      (remove-header-lines
+       header
+       (edit-temp-file! "knot-doc-" (str (str/join "\n" header) "\n\n"))))))
 
 (defn- editor-fn-for-edit
   "Return an editor-fn that opens an existing file in the resolved editor."
@@ -1560,13 +1594,14 @@
                     {:kind :invalid-argument :field flag}))))
 
 (defn- document-body-opts
-  "The layered body input every document write shares — the same three
-   layers `add-note` uses."
+  "The layered body input every document write shares: the same three
+   layers `add-note` uses, with the document editor in place of the note
+   editor."
   [text]
   {:text            text
    :stdin-tty?      (some? (System/console))
    :stdin-reader-fn (fn [] (slurp *in*))
-   :editor-fn       (editor-fn-for-note)})
+   :editor-fn       (editor-fn-for-document)})
 
 (defn- variadic-text
   "Join the trailing positional words into one body string, or nil when

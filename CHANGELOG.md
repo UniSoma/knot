@@ -32,6 +32,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Large projects list and load faster.** `list`, `ready` and `blocked` compute `LEV` and `CPL` once per view instead of once per row, all four views do the same for `CHLD`, and knot parses ticket files in parallel, in `knot check` too. On a 5000-ticket project `ls --json` drops from about 5.3 s to 0.3 s. Output is unchanged.
 - **The default `:statuses` is now `["open" "in_progress" "deferred" "closed"]`.** A project with no `:statuses` in its `.knot.edn` picks up deferral with it.
 
+### Fixed
+
+- **`knot document add` and `knot document replace` keep `#` lines written in the editor.** The editor read every line starting with `#` outside a code fence as a comment, as the add-note editor does, so a `# Heading` or `## Section` never reached the document. It now removes only the two header lines it writes, when left unchanged, and the blank line after them; the rest of the file is the body, as with a text argument or stdin.
+
 ## [0.16.0] - 2026-12-01
 
 ### Added

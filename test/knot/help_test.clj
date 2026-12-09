@@ -990,3 +990,9 @@
     (doseq [k [:add-note :update]]
       (is (some #(str/includes? % "already ends inside an open fence") (get-in help/registry [k :notes]))
           (str k " notes")))))
+
+(deftest document-editor-keeps-hash-lines-is-documented-test
+  (testing "document add and replace say the editor keeps every line but its header"
+    (doseq [k [:document/add :document/replace]]
+      (is (some #(str/includes? % "except the two header lines it writes") (get-in help/registry [k :notes]))
+          (str k " notes")))))
