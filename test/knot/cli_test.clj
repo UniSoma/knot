@@ -7130,3 +7130,16 @@ Restart the daemon.
         (let [e (try (cli/update-cmd c {:id b :status "in_progress"}) nil
                      (catch clojure.lang.ExceptionInfo ex ex))]
           (is (= true (:missing-required-docs (ex-data e)))))))))
+
+(deftest body-open-fence-guard-test
+  (testing "update --body refuses a body that leaves a fence open, before any write"
+    (with-tmp tmp
+      (let [created (cli/create-cmd (ctx tmp) {:title "T" :description "Old."})
+            id      (id-of-created created "t")
+            before  (slurp created)]
+        (is (thrown-with-msg?
+             clojure.lang.ExceptionInfo
+             #"--body opens a code fence at \"```sh\""
+             (cli/update-cmd (ctx tmp)
+                             {:id id :body "## Description\n\n```sh\necho\n\n## Notes\n\nx\n"})))
+        (is (= before (slurp created)) "refused before any write")))))

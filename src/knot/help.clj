@@ -666,6 +666,7 @@
                   {:name :body         :body? true
                    :desc (str "Replace the whole body. Destructive (no --force); git is the documented undo path."
                               " Mutually exclusive with --description / --design."
+                              " A body that leaves a code fence open is refused: it would swallow every section after the fence."
                               " The six sections show renders from fields — ## Acceptance Criteria, ## Blockers,"
                               " ## Blocking, ## Children, ## Linked, ## Documents — are display-only and refused here:"
                               " if a frontmatter field holds it, the body doesn't."
@@ -740,6 +741,7 @@
                   "filename_id_mismatch is an error: a ticket file is not named <id>--<slug>.md or <id>.md for the id in its frontmatter, usually after a hand rename. Every write to that ticket refuses until the file is renamed, and while any file is misnamed, resolving an id can read every ticket instead of one file. Rename the file to match its id."
                   "duplicate_id is an error: two or more ticket files, live or archive, hold the same id, usually from a hand copy or a merge that kept both sides; the message names every path. Writes to that id refuse until one file is left. A copy under a name for a different id does not block writes; only knot check finds it. Keep one and remove the others."
                   "duplicate_section is a warning: one body carries the same ## heading twice or more, usually from an old --description write that replaced only the first copy. Body sections concatenate rather than clobber, so nothing downstream shows the duplication. Keep one copy by hand with update --body or knot edit."
+                  "open_fence is a warning: a body ends with a fenced code block still open, usually after a hand edit or knot edit. Every ## line after the opening fence is fenced content, so the fence swallows the sections after it: later --design and add-note writes can land inside it, and --description can delete everything after it. Add the closing fence with update --body or knot edit."
                   "skill_stale is a warning: the project's installed skill (:skill-dir, else .claude/skills/knot) carries a `<!-- installed by knot <version> -->` stamp that is missing, unreadable, or differs from this CLI's version, older or newer. Run `knot skill install` and commit. A copy under ~/.claude/skills/knot is never checked here; `knot prime` flags that one."
                   "unreachable_documents is a warning: documents sit at the default <tickets-dir>/docs while .knot.edn's :docs-dir points somewhere holding none, so no command can see them. Usually a mistyped or newly set key: move the files or correct the key."
                   "legacy_documents_section is a warning: a body carries a ## Documents heading written before knot show began rendering that section from the document corpus. Remove the heading by hand and re-add its content with `knot document add`; the warning then clears."]

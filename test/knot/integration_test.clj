@@ -3819,6 +3819,55 @@
         (is (= "invalid_argument" (get-in parsed [:error :code])))
         (is (re-find #"note content opens a code fence" (get-in parsed [:error :message])))))))
 
+(deftest body-open-fence-guard-end-to-end-test
+  (testing "update --body that leaves a fence open exits 1 and writes nothing"
+    (with-tmp tmp
+      (let [{:keys [out]} (run-knot tmp "create" "T" "--description" "Old.")
+            id (id-of out "t")
+            {:keys [exit err]} (run-knot tmp "update" id "--body"
+                                         "## Description\n\n```sh\necho open\n\n## Notes\n\nx\n")]
+        (is (= 1 exit) (str "expected exit 1; err=" err))
+        (is (str/includes? err "--body opens a code fence at \"```sh\""))
+        (let [{shown :out} (run-knot tmp "show" id)]
+          (is (str/includes? shown "Old.")
+              "refused before any write — the old body stands")))))
+
+  (testing "--json refuses with the invalid_argument envelope"
+    (with-tmp tmp
+      (let [{:keys [out]} (run-knot tmp "create" "T")
+            id (id-of out "t")
+            {:keys [exit out]} (run-knot tmp "update" id "--body" "~~~\nopen\n" "--json")
+            parsed (json/parse-string (str/trim out) true)]
+        (is (= 1 exit))
+        (is (= "invalid_argument" (get-in parsed [:error :code])))
+        (is (re-find #"--body opens a code fence at \"~~~\"" (get-in parsed [:error :message]))))))
+
+  (testing "a body whose fences all close, a fenced ## line included, is written"
+    (with-tmp tmp
+      (let [{:keys [out]} (run-knot tmp "create" "T" "--description" "Old.")
+            id (id-of out "t")
+            body "## Description\n\n```md\n## Not a section\n```\n\n## Design\n\nd\n"
+            {:keys [exit err]} (run-knot tmp "update" id "--body" body)
+            {shown :out} (run-knot tmp "show" id "--json")
+            sections (get-in (json/parse-string (str/trim shown) true) [:data :sections])]
+        (is (zero? exit) (str "update err=" err))
+        (is (= #{:description :design} (set (keys sections))))))))
+
+(deftest open-fence-check-end-to-end-test
+  (testing "knot check warns about a ticket file edited by hand to leave a fence open"
+    (with-tmp tmp
+      (let [{:keys [out]} (run-knot tmp "create" "T" "--description" "Old.")
+            id   (id-of out "t")
+            path (first (fs/glob tmp ".tickets/*.md"))]
+        (spit (str path) (str (slurp (str path)) "\n```sh\necho open\n"))
+        (let [{:keys [exit out]} (run-knot tmp "check" "--json")
+              issues (get-in (json/parse-string (str/trim out) true) [:data :issues])
+              hit    (filter #(= "open_fence" (:code %)) issues)]
+          (is (zero? exit) "a warning alone exits 0")
+          (is (= 1 (count hit)))
+          (is (= "warning" (:severity (first hit))))
+          (is (= [id] (:ids (first hit)))))))))
+
 (deftest reserved-section-guard-end-to-end-test
   (testing "update --body with a reserved heading exits 1, naming the field and its writer"
     (with-tmp tmp

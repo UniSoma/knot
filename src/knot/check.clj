@@ -274,6 +274,25 @@
                         "keep one copy with `knot update --body` — "
                         "git is the undo path")}))))
 
+(defn- check-open-fence
+  "Per-ticket warning: the body ends with a fenced code block still open.
+   Every `## ` line after the opening fence is fenced content, so the
+   fence swallows the sections after it and sectional writes then land
+   inside it. Most writes through knot refuse an open fence; this catches
+   `knot edit`, hand edits, merges and the `--summary` paths
+   (kno-01m9brmjn910)."
+  [_ctx ticket]
+  (let [{:keys [id]} (:frontmatter ticket)]
+    (when id
+      (when-let [fence (ticket/open-fence (:body ticket))]
+        [{:severity :warning
+          :code     :open_fence
+          :ids      [id]
+          :message  (str "code fence opened at '" fence "' is never closed, "
+                         "so it swallows every section after it; add the "
+                         "closing fence with `knot update --body` or "
+                         "`knot edit`")}]))))
+
 (defn- check-legacy-documents-section
   "Per-ticket warning: a body that already carried a `## Documents`
    heading before the heading was reserved. Mirrors
@@ -347,7 +366,7 @@
   [check-status check-type check-mode check-priority
    check-required-fields check-terminal-outside-archive
    check-unknown-id check-acceptance check-legacy-acceptance
-   check-reserved-sections check-duplicate-sections
+   check-reserved-sections check-duplicate-sections check-open-fence
    check-legacy-documents-section check-deferred-neighbours
    check-filename-id])
 

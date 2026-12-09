@@ -971,3 +971,12 @@
     (let [notes (str/join " " (get-in help/registry [:document/replace :notes]))]
       (is (str/includes? notes "not a merge"))
       (is (str/includes? notes "never creates")))))
+
+(deftest open-fence-is-documented-test
+  (testing "check --help names the open_fence code as a warning"
+    (let [notes (get-in help/registry [:check :notes])]
+      (is (some #(and (str/includes? % "open_fence") (re-find #"(?i)warning" %)) notes))))
+  (testing "update --body help mentions the open-fence refusal"
+    (let [d (->> (get-in help/registry [:update :flags])
+                 (some #(when (= :body (:name %)) (:desc %))))]
+      (is (re-find #"fence" d)))))

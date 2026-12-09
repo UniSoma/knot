@@ -299,6 +299,7 @@ its presence.
 | `legacy_acceptance_section` | warning | A body still carries a `## Acceptance Criteria` section; `knot migrate-ac` lifts it into frontmatter, after which the warning self-clears. |
 | `reserved_section`         | warning  | A body carries a `## Blockers`, `## Blocking`, `## Children`, or `## Linked` heading that `show` renders from fields. `## Documents` has its own code — see `legacy_documents_section`. |
 | `duplicate_section`        | warning  | A body carries the same `## ` heading more than once; the copies concatenate, so nothing downstream shows it. |
+| `open_fence`               | warning  | A body ends with a fenced code block still open, usually after `knot edit` or a hand edit; the fence swallows every section after it. Add the closing fence. |
 | `invalid_doc_type`         | error    | A document's `:type` is not in project `:doc-types`. Carries `path`.                                       |
 | `doc_directory_mismatch`   | error    | A document's owner directory and its own `ticket` field name different tickets, or it has no `ticket` field. Also covers a document file sitting in the ticket directory or `archive/` rather than under `docs/` — it is classified by filename, so it is diagnosed as misplaced rather than as a malformed ticket. Carries `path`. |
 | `doc_id_owner_mismatch`    | error    | The owning ticket embedded in a document's id and its own `ticket` field name different tickets, or the id does not carry an owner at all. The field decides; the id is a locator, so the id is what is wrong. Carries `path`. |

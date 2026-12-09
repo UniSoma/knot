@@ -56,6 +56,18 @@
       ""
       (str/join "\n" sections))))
 
+(defn- validate-closed-fences!
+  "Refuse `content` when it ends with a fenced code block still open,
+   which would swallow every section after it. `label` names the
+   offending input in the message. Throws `ex-info` carrying
+   `:open-fence` before any write."
+  [label content]
+  (when-let [fence (ticket/open-fence content)]
+    (throw (ex-info (str label " opens a code fence at \"" fence
+                         "\" that it does not close: a section must close "
+                         "its own fences. Add the closing fence.")
+                    {:open-fence fence}))))
+
 (defn- validate-section-fragment!
   "Refuse `content` when it carries a heading outside a fenced code block
    that would end the section it is written into, or ends with a fence
@@ -71,11 +83,7 @@
                          "inside a section must be ### or deeper. Use "
                          "update --body to write whole sections.")
                     {:offending-heading heading})))
-  (when-let [fence (ticket/open-fence content)]
-    (throw (ex-info (str label " opens a code fence at \"" fence
-                         "\" that it does not close: a section must close "
-                         "its own fences. Add the closing fence.")
-                    {:open-fence fence}))))
+  (validate-closed-fences! label content))
 
 (defn- validate-no-reserved-sections!
   "Refuse a `--body` carrying a section `show` synthesizes rather than
@@ -1543,6 +1551,7 @@
   (validate-section-fragment! "--description" (:description opts))
   (validate-section-fragment! "--design" (:design opts))
   (validate-no-reserved-sections! (:body opts))
+  (validate-closed-fences! "--body" (:body opts))
   (validate-list-delta-opts! opts :tags :add-tag :remove-tag)
   (validate-list-delta-opts! opts :external-ref
                              :add-external-ref :remove-external-ref)

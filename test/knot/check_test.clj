@@ -1156,3 +1156,22 @@
     (is (= [] (issues-of (run-with [(ticket "a" "open" []) (ticket "b" "open" [])
                                     (ticket nil "open" []) (ticket nil "open" [])])
                          :duplicate_id)))))
+
+(deftest open-fence-warning-test
+  (testing "a body that leaves a fence open emits one :open_fence warning naming the opening line"
+    (let [body    "## Description\n\n```sh\necho hi\n\n## Notes\n\nx\n"
+          tickets [(assoc (ticket "a" "open" [] :title "T") :body body)]
+          issues  (issues-of (run-with tickets) :open_fence)]
+      (is (= 1 (count issues)))
+      (is (= :warning (:severity (first issues))))
+      (is (= ["a"] (:ids (first issues))))
+      (is (str/includes? (:message (first issues)) "```sh"))))
+
+  (testing "an archived ticket is warned about too"
+    (let [tickets [(assoc (archived-ticket "a" "closed" [] :title "T") :body "~~~\nopen\n")]]
+      (is (= 1 (count (issues-of (run-with tickets) :open_fence))))))
+
+  (testing "a body whose fences all close emits nothing"
+    (let [tickets [(assoc (ticket "a" "open" [] :title "T")
+                          :body "## Description\n\n```\n## X\n```\n")]]
+      (is (empty? (issues-of (run-with tickets) :open_fence))))))
