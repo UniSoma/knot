@@ -12,6 +12,10 @@
 (require 'ert)
 (require 'knot)
 
+;; The fake `info' envelope reports an old CLI version, which would print
+;; the version warning once per test project.
+(advice-add 'knot-info--check-cli-version :override #'ignore)
+
 (defvar knot-test--log nil
   "File the fake knot appends each call's argv and stdin to.")
 
