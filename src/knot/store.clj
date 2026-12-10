@@ -383,16 +383,18 @@
   (atom #{}))
 
 (def ^:dynamic *warn-unparseable?*
-  "Whether `parse-skipping` warns on stderr about each file it skips.
+  "Whether `parse-all-reporting` warns on stderr about each file that
+   does not parse.
    `knot prime` binds it false: it names each unparseable file in its
    own output, so the warning would say it twice."
   true)
 
-(defn- parse-skipping
-  "Parse each of `paths` in parallel and return the tickets that parsed,
-   in order. Unless `*warn-unparseable?*` is false, prints one stderr
-   warning per file that did not, once per process, so a command that
-   reads the corpus twice names each file once."
+(defn- parse-all-reporting
+  "The `parse-file-reporting` result for each of `paths`, in order,
+   parsed in parallel.
+   Unless `*warn-unparseable?*` is false, prints one stderr warning per
+   file that did not parse, once per process, so a command that reads the
+   corpus twice names each file once."
   [paths]
   (let [results (map-in-parallel parse-file-reporting paths)]
     (when *warn-unparseable?*
@@ -402,7 +404,13 @@
             (binding [*out* *err*]
               (println (str "knot: skipped unparseable ticket file " path
                             "; run knot check for details")))))))
-    (into [] (keep :ticket) results)))
+    results))
+
+(defn- parse-skipping
+  "The tickets of `paths` that parse, in order, warning about the rest as
+   `parse-all-reporting` does."
+  [paths]
+  (into [] (keep :ticket) (parse-all-reporting paths)))
 
 (defn load-all
   "Load and parse every ticket file across both the live tickets directory
@@ -437,18 +445,24 @@
 (defn- ambiguous!
   "Throw an `ex-info` reporting `input` matched multiple `tickets`. The
    message lists each candidate id once so the caller can pick a longer
-   prefix, and says when several files hold one id, which no prefix fixes."
+   prefix, says when several files hold one id, which no prefix fixes, and
+   names the path of each candidate that is an unparseable ticket file
+   (one carrying `::unparseable`)."
   [input tickets]
   (let [ids  (mapv #(get-in % [:frontmatter :id]) tickets)
         uniq (vec (distinct ids))
         held (for [id uniq
                    :let [n (count (filter #{id} ids))]
                    :when (< 1 n)]
-               (str n " files hold " id))]
+               (str n " files hold " id))
+        bad  (keep ::unparseable tickets)]
     (throw (ex-info (str "ambiguous id " input ": "
                          (str/join ", " uniq)
                          (when (seq held)
-                           (str " (" (str/join ", " held) "; knot check lists them)")))
+                           (str " (" (str/join ", " held) "; knot check lists them)"))
+                         (when (seq bad)
+                           (str "; unparseable ticket file " (str/join ", " bad)
+                                "; run knot check for details")))
                     {:kind :ambiguous :input input :candidates uniq}))))
 
 (defn- not-found!
@@ -509,22 +523,33 @@
    with its filename. Anything else falls back to matching the
    frontmatter `:id` of every ticket, which is canonical, so a file
    renamed to a name not shaped like an id still resolves or makes a match
-   ambiguous. That scan skips an unparseable file, with a stderr warning
-   naming it. A file renamed to another id-shaped name can hide from the
+   ambiguous. That scan warns on stderr about each unparseable file, and
+   counts one named for an id-shaped id as a candidate under that id: with
+   other matches at the winning layer the input is ambiguous, and as the only match it throws
+   the file's parse error. An unparseable file with any other name is
+   skipped. A file renamed to another id-shaped name can hide from the
    filename match; `knot check` reports it as `filename_id_mismatch`.
 
    Returns the parsed ticket map `{:frontmatter ... :body ...}` on a
    unique match. Throws `ex-info` with `:kind :not-found` (message:
    `\"ticket not found: <input>\"`) when no ticket matches; with
    `:kind :ambiguous` and `:candidates [<full-ids>]` when more than one
-   matches at the winning layer."
+   matches at the winning layer; and the parse error of an unparseable
+   file that is the only match."
   [project-root tickets-dir input]
   (let [paths (ticket-files project-root tickets-dir)]
     (or (resolve-from-filenames paths input)
-        (let [all  (parse-skipping paths)
-              hits (winning-layer all #(get-in % [:frontmatter :id]) input)]
+        (let [items (keep (fn [{:keys [ticket error]}]
+                            (or ticket
+                                (let [fid (filename-id (fs/file-name (:path error)))]
+                                  (when (ticket/id-shaped? fid)
+                                    {:frontmatter {:id fid} ::unparseable (:path error)}))))
+                          (parse-all-reporting paths))
+              hits  (winning-layer items #(get-in % [:frontmatter :id]) input)]
           (case (count hits)
-            1 (first hits)
+            1 (if-let [bad (::unparseable (first hits))]
+                (parse-file bad)
+                (first hits))
             0 (not-found! input)
             (ambiguous! input hits))))))
 

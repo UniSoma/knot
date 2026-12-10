@@ -782,6 +782,62 @@
       (is (= "kno-01zzz0000009"
              (get-in (store/resolve-id tmp ".tickets" "01zzz") [:frontmatter :id]))))))
 
+(deftest resolve-id-counts-an-unparseable-file-as-a-candidate-test
+  ;; A file that does not parse still competes under its filename id, so
+  ;; an ambiguous id cannot become unique by leaving it out.
+  (let [corrupt "---\nid: [unclosed\ntitle: : :\n---\nbody\n"
+        thrown  (fn [tmp input]
+                  (try (store/resolve-id tmp ".tickets" input)
+                       nil
+                       (catch Exception ex ex)))]
+    (testing "a partial id matching a healthy ticket and an unparseable file is ambiguous"
+      (with-tmp tmp
+        (store/save! tmp ".tickets" "kno-01abc0000001" "healthy"
+                     (mk-ticket "kno-01abc0000001" "open") save-opts)
+        (spit (str (fs/path tmp ".tickets" "kno-01abc0000002--corrupt.md")) corrupt)
+        (doseq [input ["kno-01abc" "01abc"]]
+          (let [e (binding [*err* (java.io.StringWriter.)] (thrown tmp input))]
+            (is (= :ambiguous (:kind (ex-data e))) input)
+            (is (= #{"kno-01abc0000001" "kno-01abc0000002"}
+                   (set (:candidates (ex-data e))))
+                input)
+            (is (str/includes? (str (ex-message e)) "kno-01abc0000002--corrupt.md")
+                (str input ": the message names the unparseable file"))))))
+
+    (testing "with a file not named for an id, the unparseable file still competes"
+      (with-tmp tmp
+        (store/save! tmp ".tickets" "kno-01abc0000001" "healthy"
+                     (mk-ticket "kno-01abc0000001" "open") save-opts)
+        (store/save! tmp ".tickets" "kno-01zzz0000001" "other"
+                     (mk-ticket "kno-01zzz0000001" "open") save-opts)
+        (fs/move (fs/path tmp ".tickets" "kno-01zzz0000001--other.md")
+                 (fs/path tmp ".tickets" "notes.md"))
+        (spit (str (fs/path tmp ".tickets" "kno-01abc0000002--corrupt.md")) corrupt)
+        (binding [*err* (java.io.StringWriter.)]
+          (is (= :ambiguous (:kind (ex-data (thrown tmp "01abc")))))
+          (let [e (thrown tmp "kno-01abc0000002")]
+            (is (some? e) "an id matching only the unparseable file fails")
+            (is (str/includes? (str (ex-message e)) "while parsing")
+                "it fails with the file's parse error, not ticket not found"))
+          (is (= "kno-01abc0000001"
+                 (get-in (store/resolve-id tmp ".tickets" "kno-01abc0000001")
+                         [:frontmatter :id]))
+              "an exact id of the healthy ticket still resolves"))))
+
+    (testing "an unparseable file the input cannot match is still skipped"
+      (with-tmp tmp
+        (store/save! tmp ".tickets" "kno-01abc0000001" "healthy"
+                     (mk-ticket "kno-01abc0000001" "open") save-opts)
+        (store/save! tmp ".tickets" "kno-01abc0000002" "sibling"
+                     (mk-ticket "kno-01abc0000002" "open") save-opts)
+        (fs/move (fs/path tmp ".tickets" "kno-01abc0000002--sibling.md")
+                 (fs/path tmp ".tickets" "notes.md"))
+        (spit (str (fs/path tmp ".tickets" "kno-01zzz0000002--corrupt.md")) corrupt)
+        (binding [*err* (java.io.StringWriter.)]
+          (is (= "kno-01abc0000002"
+                 (get-in (store/resolve-id tmp ".tickets" "kno-01abc0000002")
+                         [:frontmatter :id]))))))))
+
 (deftest try-resolve-id-test
   (testing "unique match returns the canonical full id string"
     (with-tmp tmp

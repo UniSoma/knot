@@ -1799,6 +1799,24 @@
           (is (= 1 (:exit (run-knot dirty "show" "kno-01zzzzzzzzzz")))
               "a file not named for an id: its id resolves to nothing"))))
 
+    (testing "a partial id matching a ticket and the unparseable file is ambiguous: nothing is written"
+      (with-tmp tmp
+        (let [{[a] :ids :keys [dirty]} (seed! tmp "broken.md")
+              partial (subs a 0 (- (count a) 2))
+              bad-id  (str partial (if (str/ends-with? a "zz") "yy" "zz"))
+              _       (fs/delete (fs/path dirty ".tickets" "broken.md"))
+              _       (spit (str (fs/path dirty ".tickets" (str bad-id "--broken.md"))) bad-text)
+              before  (mapv (comp slurp str) (sort (fs/glob dirty ".tickets/**.md")))
+              closed  (run-knot dirty "close" partial)
+              shown   (run-knot dirty "show" partial "--json")
+              env     (json/parse-string (str/trim (:out shown)) true)]
+          (is (= 1 (:exit closed)) (:err closed))
+          (is (= before (mapv (comp slurp str) (sort (fs/glob dirty ".tickets/**.md"))))
+              "no ticket file changes")
+          (is (= 1 (:exit shown)))
+          (is (= "ambiguous_id" (get-in env [:error :code])) (:out shown))
+          (is (= #{a bad-id} (set (get-in env [:error :candidates]))) (:out shown)))))
+
     (testing "check and prime keep their reports and print no skip warning"
       (with-tmp tmp
         (let [bad "kno-01zzzzzzzzzz--broken.md"
