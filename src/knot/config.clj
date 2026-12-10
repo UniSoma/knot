@@ -96,11 +96,12 @@
        (every? non-blank-string? v)))
 
 (defn active-status-issue
-  "Pure predicate: returns nil when `:active-status` is a valid choice
-   given `:statuses` and `:terminal-statuses` in the merged config; else
-   returns `{:code :invalid_active_status :message <s>}` describing the
-   violation. Used by `validate!` (which throws) and by `knot.check`
-   (which surfaces it as a global integrity issue)."
+  "Return nil when `:active-status` is a valid choice given `:statuses`
+   and `:terminal-statuses` in the merged config; else return
+   `{:code :invalid_active_status :message <s>}` describing the violation.
+   `validate!` throws on it, and config load runs `validate!`,
+   so `knot check` reports such a config as `config_invalid`;
+   `knot.check` reports this issue only when handed an unvalidated config."
   [{:keys [statuses terminal-statuses active-status]}]
   (when-not (and (non-blank-string? active-status)
                  ((set statuses) active-status)
@@ -130,7 +131,7 @@
    must be listed in `:statuses` and can't be terminal, the active status
    or the first status that is neither active nor terminal: that one is
    the intake status, which deferral would otherwise displace. Used by
-   `validate!` and by `knot.check`, like `active-status-issue`."
+   `validate!` and `knot.check` the same way as `active-status-issue`."
   [{:keys [statuses terminal-statuses active-status deferred-status]}]
   (when (some? deferred-status)
     (let [terminal? (set terminal-statuses)

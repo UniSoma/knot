@@ -59,14 +59,17 @@
 (defn- validate-closed-fences!
   "Refuse `content` when it ends with a fenced code block still open,
    which would swallow every section after it. `label` names the
-   offending input in the message. Throws `ex-info` carrying
+   offending input in the message; `remedy`, when given, replaces the
+   message's closing `Add the closing fence.` Throws `ex-info` carrying
    `:open-fence` before any write."
-  [label content]
-  (when-let [fence (ticket/open-fence content)]
-    (throw (ex-info (str label " opens a code fence at \"" fence
-                         "\" that it does not close: a section must close "
-                         "its own fences. Add the closing fence.")
-                    {:open-fence fence}))))
+  ([label content]
+   (validate-closed-fences! label content "Add the closing fence."))
+  ([label content remedy]
+   (when-let [fence (ticket/open-fence content)]
+     (throw (ex-info (str label " opens a code fence at \"" fence
+                          "\" that it does not close: a section must close "
+                          "its own fences. " remedy)
+                     {:open-fence fence})))))
 
 (defn- validate-section-fragment!
   "Refuse `content` when it carries a heading outside a fenced code block
@@ -701,7 +704,9 @@
                        [summary note])
         _        (when text
                    (validate-section-fragment! "--summary" text)
-                   (validate-closed-fences! "the ticket body" (:body loaded)))
+                   (validate-closed-fences!
+                    "the ticket body" (:body loaded)
+                    "Close a stored fence with `knot update --body` or `knot edit`."))
         full-id  (get-in loaded [:frontmatter :id])
         source   (get-in loaded [:frontmatter :status])
         ac       (get-in loaded [:frontmatter :acceptance])

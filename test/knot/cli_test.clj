@@ -7257,6 +7257,16 @@ Restart the daemon.
                                 (run (ctx tmp) id)))
           (is (= before (slurp path)) "refused before any write")))))
 
+  (doseq [[cmd run] [["close --summary" #(cli/close-cmd %1 {:id %2 :summary "done"})]
+                     ["status --summary" #(cli/status-cmd %1 {:id %2 :status "closed" :summary "done"})]
+                     ["defer --summary" #(cli/defer-cmd %1 {:ids [%2] :summary "later"})]]]
+    (testing (str cmd " names the remedy for a stored open fence")
+      (with-tmp tmp
+        (let [[_ id] (open-fence-ticket! tmp)]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                #"Close a stored fence with `knot update --body` or `knot edit`\."
+                                (run (ctx tmp) id)))))))
+
   (testing "a transition without --summary still succeeds on an open fence"
     (with-tmp tmp
       (let [[_ id] (open-fence-ticket! tmp)]
