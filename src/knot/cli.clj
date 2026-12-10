@@ -608,6 +608,22 @@
                  (into seen (map tid kids))
                  (into out kids)))))))
 
+(defn- located-descendants
+  "`live-descendants` of `id` in `all-tickets`, where a descendant that
+   `all-tickets` holds more than once is read from the file
+   `store/ticket-file` locates instead. Throws as `store/load-one` does."
+  [project-root tickets-dir all-tickets id terminal-statuses]
+  (let [tid            #(get-in % [:frontmatter :id])
+        walk           (live-descendants all-tickets id terminal-statuses)
+        copies         (frequencies (map tid all-tickets))
+        duplicated-ids (set (filter #(> (copies %) 1) (map tid walk)))]
+    (if (empty? duplicated-ids)
+      walk
+      (live-descendants
+       (concat (remove #(duplicated-ids (tid %)) all-tickets)
+               (keep #(store/load-one project-root tickets-dir %) duplicated-ids))
+       id terminal-statuses))))
+
 (defn- cascade-direction
   "`:into` for a move from `source` to `target` that enters the deferred
    status, `:out` for one that leaves it for the intake status, else nil:
@@ -640,7 +656,10 @@
    carries with it (ADR 0023), each with its new status, or nil when the
    move doesn't cascade. A move into the deferred status carries every
    live descendant not already deferred; a move from the deferred status
-   to the intake status carries every deferred descendant back. Throws
+   to the intake status carries every deferred descendant back. A
+   descendant that `all-tickets` holds more than once, such as a copy in
+   a file named for another id, is read from the file
+   `store/ticket-file` locates, the one its write goes to. Throws
    before anything is written when a live descendant is in the active
    status, when the required-documents gate refuses a descendant, or
    when a descendant's file is not named for its id or more than one
@@ -653,7 +672,8 @@
     (when direction
       (let [id     (get-in ticket [:frontmatter :id])
             status #(get-in % [:frontmatter :status])
-            desc   (live-descendants all-tickets id terminal-statuses)
+            desc   (located-descendants project-root tickets-dir all-tickets id
+                                        terminal-statuses)
             active (mapv #(get-in % [:frontmatter :id])
                          (filter #(= active-status (status %)) desc))
             moved  (filter #(if into?

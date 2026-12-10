@@ -220,6 +220,26 @@
           (refused "defer A B" :misnamed-ticket-file tmp
                    #(cli/defer-cmd (ctx tmp) {:ids [a b] :json? true})))))))
 
+(deftest cascade-leaves-a-copy-of-a-descendant-alone-test
+  (with-tmp tmp
+    (let [p     (mk! tmp "P")
+          c     (mk! tmp "C" {:parent p})
+          own   (str (store/ticket-file tmp ".tickets" c))
+          copy  (str (fs/path tmp ".tickets" "zz-01zzzzzzzzzz--copy.md"))
+          _     (fs/copy own copy)
+          stale (slurp copy)]
+      (cli/add-note-cmd (ctx tmp) {:id c :text "keep me"})
+      (testing "defer writes the descendant's own file and leaves the copy"
+        (cli/defer-cmd (ctx tmp) {:ids [p]})
+        (is (str/includes? (slurp own) "keep me"))
+        (is (= "deferred" (status-of tmp p) (status-of tmp c)))
+        (is (= stale (slurp copy))))
+      (testing "undefer does the same"
+        (cli/undefer-cmd (ctx tmp) {:ids [p]})
+        (is (str/includes? (slurp own) "keep me"))
+        (is (= "open" (status-of tmp p) (status-of tmp c)))
+        (is (= stale (slurp copy)))))))
+
 (deftest undefer-refuses-a-ticket-that-is-not-deferred-test
   (with-tmp tmp
     (let [a      (mk! tmp "A")
