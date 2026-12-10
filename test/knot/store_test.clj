@@ -2,6 +2,8 @@
   (:require [babashka.fs :as fs]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [knot.cli :as cli]
+            [knot.config :as config]
             [knot.doc :as doc]
             [knot.store :as store]
             [knot.test-support :refer [with-tmp]]
@@ -296,6 +298,90 @@
         (plant tmp ["beta.md"] "kno-02" "open")
         (is (= (str (fs/path tmp ".tickets" "kno-01--t.md"))
                (store/save! tmp ".tickets" "kno-01" nil (mk-ticket "kno-01" "open") save-opts)))))))
+
+(deftest write-refuses-when-two-ticket-files-have-swapped-names-test
+  ;; The file named for A holds B and the file named for B holds A. A
+  ;; write on A must not land in B's file.
+  (let [ctx  (fn [tmp] (merge (config/defaults)
+                              {:project-root tmp :prefix "kno"
+                               :now "2026-04-28T10:00:00Z" :assignee nil}))
+        swap (fn [tmp]
+               (let [fa (cli/create-cmd (ctx tmp) {:title "Alpha"})
+                     fb (cli/create-cmd (ctx tmp) {:title "Bravo"})
+                     a  (:id (read-fm fa))
+                     b  (:id (read-fm fb))
+                     t  (str fa ".swap")]
+                 (fs/move fa t) (fs/move fb fa) (fs/move t fb)
+                 {:a a :b b :fa fa :fb fb}))]
+    (doseq [[label write] [["update"   #(cli/update-cmd %1 {:id %2 :add-tag ["x"]})]
+                           ["add-note" #(cli/add-note-cmd %1 {:id %2 :text "hello"})]
+                           ["close"    #(cli/close-cmd %1 {:id %2 :summary "done"})]
+                           ["delete"   #(cli/delete-cmd %1 {:id %2})]]]
+      (testing (str label " on either id refuses, naming the file that holds it, and changes no file")
+        (with-tmp tmp
+          (let [{:keys [a b fa fb]} (swap tmp)]
+            (doseq [[id holder] [[a fb] [b fa]]]
+              (let [before (dir-snapshot (fs/path tmp ".tickets"))
+                    e      (try (write (ctx tmp) id) nil
+                                (catch clojure.lang.ExceptionInfo e e))]
+                (is (= :misnamed-ticket-file (:kind (ex-data e))))
+                (is (= holder (:path (ex-data e))))
+                (is (= before (dir-snapshot (fs/path tmp ".tickets"))))))))))))
+
+(deftest ticket-file-finds-a-file-named-for-the-id-with-no-readable-id-test
+  (testing "a file named for the id whose frontmatter has no id, or does not parse, still holds it"
+    (doseq [content [(ticket/render {:frontmatter {:status "open"} :body ""})
+                     "---\nid: [x\n---\n"]]
+      (with-tmp tmp
+        (let [p (str (fs/path tmp ".tickets" "kno-01--t.md"))]
+          (fs/create-dirs (fs/parent p))
+          (spit p content)
+          (is (= p (store/ticket-file tmp ".tickets" "kno-01"))))))))
+
+(deftest close-and-reopen-refuse-when-the-target-path-holds-another-ticket-test
+  ;; A file at the path a transition moves A onto, named for A but holding
+  ;; B, counts toward the duplicate-id refusal while A's own file exists.
+  (let [ctx (fn [tmp] (merge (config/defaults)
+                             {:project-root tmp :prefix "kno"
+                              :now "2026-04-28T10:00:00Z" :assignee nil}))
+        mk  (fn [tmp title] (let [f (cli/create-cmd (ctx tmp) {:title title})]
+                              [(:id (read-fm f)) f]))]
+    (testing "close A refuses when the archive path for A holds B, and changes no file"
+      (with-tmp tmp
+        (let [[a _]  (mk tmp "Alpha")
+              [b _]  (mk tmp "Bravo")
+              fb     (cli/close-cmd (ctx tmp) {:id b :summary "done"})
+              _      (fs/move fb (fs/path tmp ".tickets" "archive" (str a "--alpha.md")))
+              before (dir-snapshot (fs/path tmp ".tickets"))
+              e      (try (cli/close-cmd (ctx tmp) {:id a :summary "done"}) nil
+                          (catch clojure.lang.ExceptionInfo e e))]
+          (is (= :duplicate-id (:kind (ex-data e))))
+          (is (= before (dir-snapshot (fs/path tmp ".tickets")))))))
+    (testing "reopen A refuses when the live path for A holds B, and changes no file"
+      (with-tmp tmp
+        (let [[a _]  (mk tmp "Alpha")
+              [_ fb] (mk tmp "Bravo")
+              _      (cli/close-cmd (ctx tmp) {:id a :summary "done"})
+              _      (fs/move fb (fs/path tmp ".tickets" (str a "--alpha.md")))
+              before (dir-snapshot (fs/path tmp ".tickets"))
+              e      (try (cli/reopen-cmd (ctx tmp) {:id a}) nil
+                          (catch clojure.lang.ExceptionInfo e e))]
+          (is (= :duplicate-id (:kind (ex-data e))))
+          (is (= before (dir-snapshot (fs/path tmp ".tickets")))))))))
+
+(deftest edit-that-changes-the-id-line-rewrites-the-file-in-place-test
+  (with-tmp tmp
+    (let [ctx  (merge (config/defaults)
+                      {:project-root tmp :prefix "kno"
+                       :now "2026-04-28T10:00:00Z" :assignee nil})
+          fa   (cli/create-cmd ctx {:title "Alpha"})
+          a    (:id (read-fm fa))
+          path (cli/edit-cmd ctx {:id a
+                                  :editor-fn (fn [p] (spit p (str/replace (slurp p)
+                                                                          (str "id: " a)
+                                                                          "id: kno-01zzzzzzzzzz")))})]
+      (is (= fa path))
+      (is (= [fa] (keys (dir-snapshot (fs/path tmp ".tickets"))))))))
 
 ;; --- Crash-mid-operation atomicity (kno-01kqgqafcxvv) ---
 ;;

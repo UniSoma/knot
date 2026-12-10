@@ -71,23 +71,35 @@
   (second (re-matches #"(.+?)(?:--.+)?\.md" (str fname))))
 
 (defn- holding-paths
-  "Every ticket file holding `id`, as path strings: the files named for it,
-   and each file not named for an id-shaped id whose frontmatter id is
-   `id`. Only those last files are parsed. When none of these holds `id`,
-   every file is parsed, which finds a ticket renamed to another id's name.
-   A copy under another id's name is missed when a file the first rule
-   finds also holds `id`.
-   A file that does not parse holds nothing here."
+  "Every ticket file holding `id`, as path strings. A file named for `id`
+   holds it when its frontmatter id is `id`, missing, or unreadable; a
+   file not named for an id-shaped id holds it when its frontmatter id is
+   `id`. Only files with those two kinds of name are parsed first.
+   When either kind holds `id`, every file named for `id` is returned
+   with them, including one that holds another readable id, so
+   `ticket-file` refuses with `:duplicate-id` instead of a write
+   replacing that file. A copy under another id's name is then missed.
+   When neither kind holds `id`, every file is parsed and those whose
+   frontmatter id is `id` are returned, which finds a ticket renamed to
+   another id's name, such as two tickets whose file names were swapped.
+   When no file holds `id`, the files named for it are returned, so
+   `knot.cli/edit-cmd` re-saves in place a file whose id line the editor
+   changed.
+   A file not named for `id` that does not parse holds nothing here."
   [project-root tickets-dir id]
-  (let [files  (ticket-files project-root tickets-dir)
-        holds? (fn [p] (= id (try (get-in (parse-file p) [:frontmatter :id])
-                                  (catch Exception _ nil))))
-        found  (filter (fn [p]
-                         (let [fid (filename-id (fs/file-name p))]
-                           (or (= fid id)
-                               (and (not (ticket/id-shaped? fid)) (holds? p)))))
-                       files)]
-    (mapv str (if (seq found) found (filter holds? files)))))
+  (let [files   (ticket-files project-root tickets-dir)
+        file-id (memoize (fn [p] (try (get-in (parse-file p) [:frontmatter :id])
+                                      (catch Exception _ ::unreadable))))
+        holds?  (fn [p] (= id (file-id p)))
+        named?  (fn [p] (= id (filename-id (fs/file-name p))))
+        holder? (fn [p]
+                  (if (named? p)
+                    (contains? #{id nil ::unreadable} (file-id p))
+                    (and (not (ticket/id-shaped? (filename-id (fs/file-name p))))
+                         (holds? p))))]
+    (mapv str (cond (some holder? files) (filter #(or (named? %) (holder? %)) files)
+                    (some holds? files)  (filter holds? files)
+                    :else                (filter named? files)))))
 
 (defn ticket-file
   "The one file holding ticket `id`, live or archive, or nil when no file

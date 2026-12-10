@@ -1,26 +1,27 @@
 ---
 id: kno-01m9es2pywaj
 title: A write to a ticket whose name-matched file holds another ticket overwrites or deletes that file
-status: in_progress
+status: closed
 type: bug
 priority: 2
 mode: afk
 created: '2026-12-10T01:28:57.052383859Z'
-updated: '2026-12-10T01:36:53.817523321Z'
+updated: '2026-12-10T02:13:30.654747363Z'
+closed: '2026-12-10T02:13:30.654747363Z'
 acceptance:
 - title: With two ticket files whose names are swapped, update, add-note, close and delete on either id exit 1 with the misnamed-file refusal naming the file that holds it, and change no file
-  done: false
+  done: true
 - title: A name-matched file whose frontmatter id is missing or does not parse still counts as holding the id, as before, and ordinary writes (update, close, reopen, bare <id>.md files, a hand-made id in a file named for it) behave as before
-  done: false
+  done: true
 - title: bb gate passes
-  done: false
+  done: true
 - title: A test in test/knot/store_test.clj reproduces the swap and fails before the fix
-  done: false
+  done: true
+tags:
+- settled
 ---
 
 ## Description
-
-
 
 Two ticket files can end up with swapped names after a hand rename or a bad merge: the file named for ticket A holds ticket B, and the file named for B holds A. Today every id-addressed write on A then lands on B's file and exits 0. `update`, `add-note` and `edit` overwrite B with A. `close` archives A and leaves an open copy of A in B's file. `delete A` deletes B's file. B is lost. `knot show A` reads the right ticket, because id resolution falls back to the frontmatter scan, so only the write side is wrong.
 
@@ -36,7 +37,7 @@ Assumed:
 
 - The change sits in `store/holding-paths` (`src/knot/store.clj`), which `ticket-file` calls. A name-matched file is kept when its frontmatter id is the id asked for, is missing, or cannot be read because the file does not parse. A missing or unreadable id still counts as a holder, as today. Otherwise the existing every-file scan runs and `ticket-file` refuses with `:misnamed-ticket-file`. No new error kind and no new message.
 - Cost: one extra parse per write, of the name-matched file only.
-- One-way case (A in `alpha-kept.md`, a copy of B in the file named for A): the write on A refuses, naming `alpha-kept.md`. This follows from the rule; no extra code.
+- One-way case (A in `alpha-kept.md`, a copy of B in the file named for A): the write on A refuses with the duplicate-id error naming both files, as at 58407d9 (rule (a) below).
 - The failing-first test goes in `test/knot/store_test.clj` beside `save-refuses-unlocatable-ticket-test` and drives `update-cmd`, `add-note`, `close` and `delete-cmd` on A after a swap. It asserts the `:misnamed-ticket-file` kind and an unchanged tickets directory.
 - Docs: a CHANGELOG [Unreleased] Fixed line for the clobber. The `holding-paths` docstring states the new rule. CONTEXT.md and the `ticket-file` docstring become true with no edit. The help, prime and skill surfaces do not change: no command, flag, JSON shape or error code changes.
 
@@ -61,16 +62,18 @@ Class sweep:
   - `slug-of-filename` in `save!`: **out**. It reads the slug only from the file `ticket-file` returns, which this fix verifies.
   - Copy of A under another id's name next to A's correct file (review R3): **out**. Documented in the CHANGELOG, the fix does not change it, and the mandate leaves it out.
 
-Open (amendment found at landing, 2026-12-10; needs the user):
+Amendment found at landing, settled by the user (2026-12-10T02:00Z): "(a)". Option (a) as put to the user: "a file named for A that holds another readable id doesn't count as A's file, but it still counts toward the duplicate-id refusal when A's real file also exists, and it is returned as before when no file holds A. Close and reopen then refuse as before, edit writes in place as before, the swap still refuses, and there is no new message." It settles the open decision the first landing raised.
 
-- The settled rule, kept literally, drops a file named for the id that holds another readable id. `save!` still computes its target path from the id and moves onto it with REPLACE_EXISTING, so a write can land on that dropped file. Measured on the landing diff (kept at `/tmp/land-kno-01m9es2pywaj.patch`), each exit 0 where the fixed point 58407d9 refused with the duplicate-id error: (F1) close B, `mv` B's archived file to `archive/<A>--alpha.md`, then `knot close <A>`: B is overwritten and gone. (F2) the same in reverse through `reopen`. (F3, medium) `knot edit <A>` whose editor changes the `id:` line now writes a second file `<A>.md` where the fixed point rewrote the file in place. The swap case itself refuses on every door as the decision wants.
-- Options:
-  - (a) Recommended. A name-matched file holding another readable id is not a holder, but it stays visible: when a real holder also exists it joins the result, so `ticket-file` refuses with `:duplicate-id` as the fixed point did for F1 and F2; when no file holds the id, it is returned as before, so F3 writes in place as before. The swap still refuses as misnamed. No new error kind or message. This departs from "kept ... only when its frontmatter id matches" in those two edge cases, each of which only refuses or keeps the old behaviour.
-  - (b) Keep `holding-paths` as the decision words it. Add a `save!` guard that refuses when the target path exists and is not the located file (a new refusal message), and decide separately whether `edit` refuses an id change (new behaviour) for F3.
-- Why (a): it is the smallest change, it gives the fixed point's behaviour in every case except the swap, and it adds no new message or kind.
+- The gap it settles: the settled rule, kept literally, drops a file named for the id that holds another readable id. `save!` still computes its target path from the id and moves onto it with REPLACE_EXISTING, so a write can land on that dropped file. Measured on the first landing diff, each exit 0 where 58407d9 refused with the duplicate-id error: (F1) close B, `mv` B's archived file to `archive/<A>--alpha.md`, then `knot close <A>`: B is overwritten and gone. (F2) the same in reverse through `reopen`. (F3) `knot edit <A>` whose editor changes the `id:` line writes a second file `<A>.md` where 58407d9 rewrote the file in place.
+- Rejected option (b): keep `holding-paths` as first worded and add a `save!` guard with a new refusal message, deciding separately whether `edit` refuses an id change.
+- How the code reads (a): when the first rule finds a holder, every file named for the id is returned with it, as at 58407d9; otherwise the every-file scan's holders are returned; when it finds none, the files named for the id are returned.
 
 ## Notes
 
 **2026-12-10T01:36:53.817523321Z**
 
 amendment stop on: With two ticket files whose names are swapped, update, add-note, close and delete on either id exit 1 with the misnamed-file refusal naming the file that holds it, and change no file. Cold skeptic found that the literal rule lets close/reopen overwrite a foreign file sitting at the ticket's target path (F1, F2, high, regression from 58407d9) and edit with a changed id write a second file (F3). Work set aside at /tmp/land-kno-01m9es2pywaj.patch at step 5 (fix what came back); open decision under ### Decisions.
+
+**2026-12-10T02:13:30.654747363Z**
+
+A file named for a ticket's id that holds another readable id no longer counts as that ticket's file (rule (a), settled 2026-12-10T02:00Z). With two files' names swapped, update, add-note, close and delete refuse with the misnamed-file error and change no file. Such a file still joins the duplicate-id refusal when the ticket's own file exists, so close and reopen onto it refuse as before, and it is returned alone when no file holds the id, so edit that changes the id line rewrites in place. Tests in test/knot/store_test.clj; CHANGELOG Fixed line.
