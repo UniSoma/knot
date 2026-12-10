@@ -4521,6 +4521,33 @@
         (is (zero? (:exit (run-knot tmp cmd))) cmd))
       (is (= 1 (:exit (run-knot tmp "check"))) "check still reports it"))))
 
+(deftest a-partial-document-id-matching-an-unparseable-document-is-ambiguous-test
+  (with-tmp tmp
+    (let [tid     (id-from-create-out (:out (run-knot tmp "create" "Alpha")) "alpha")
+          add     (fn [title]
+                    (doc-id-from-json (:out (run-knot tmp "document" "add" tid "--title" title
+                                                      "--type" "spec" "--json" "x"))))
+          a       (add "A")
+          b       (add "B")
+          bad     (str (first (fs/glob (fs/path tmp ".tickets" "docs" tid) (str b "--*.md"))))
+          _       (spit bad "---\nid: [unclosed\ntitle: x\n---\nbody\n")
+          files   #(mapv (comp slurp str) (sort (fs/glob tmp ".tickets/**.md")))
+          before  (files)
+          sel     (str tid "-d")
+          deleted (run-knot tmp "document" "delete" sel)
+          shown   (run-knot tmp "document" "show" sel "--json")
+          env     (json/parse-string (str/trim (:out shown)) true)]
+      (is (= 1 (:exit deleted)) (:err deleted))
+      (is (str/includes? (:err deleted) bad) "the message names the unparseable file")
+      (is (= before (files)) "no file changes")
+      (is (= 1 (:exit shown)))
+      (is (= "ambiguous_doc" (get-in env [:error :code])) (:out shown))
+      (is (= #{a b} (set (get-in env [:error :candidates]))) (:out shown))
+      (let [exact (run-knot tmp "document" "show" b)]
+        (is (= 1 (:exit exact)))
+        (is (str/includes? (:err exact) "while parsing")
+            "an id matching only the unparseable file fails with its parse error")))))
+
 (deftest document-flags-accept-a-dash-leading-value-test
   (with-tmp tmp
     (let [tid (id-from-create-out (:out (run-knot tmp "create" "Alpha")) "alpha")

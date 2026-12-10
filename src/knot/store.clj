@@ -394,8 +394,8 @@
         (throw (or (ex-cause e) e))))))
 
 (defn parse-file-reporting
-  "Parse the ticket file at `path` without throwing: `{:ticket t}`, or
-   `{:error {:path s :message s}}` when it does not parse."
+  "Parse the ticket or document file at `path` without throwing:
+   `{:ticket t}`, or `{:error {:path s :message s}}` when it does not parse."
   [path]
   (try {:ticket (parse-file path)}
        (catch Exception e
@@ -483,27 +483,29 @@
       (subs id (inc i)))))
 
 (defn- ambiguous!
-  "Throw an `ex-info` reporting `input` matched multiple `tickets`. The
-   message lists each candidate id once so the caller can pick a longer
-   prefix, says when several files hold one id, which no prefix fixes, and
-   names the path of each candidate that is an unparseable ticket file
-   (one carrying `::unparseable`)."
-  [input tickets]
-  (let [ids  (mapv #(get-in % [:frontmatter :id]) tickets)
-        uniq (vec (distinct ids))
-        held (for [id uniq
-                   :let [n (count (filter #{id} ids))]
-                   :when (< 1 n)]
-               (str n " files hold " id))
-        bad  (keep ::unparseable tickets)]
-    (throw (ex-info (str "ambiguous id " input ": "
-                         (str/join ", " uniq)
-                         (when (seq held)
-                           (str " (" (str/join ", " held) "; knot check lists them)"))
-                         (when (seq bad)
-                           (str "; unparseable ticket file " (str/join ", " bad)
-                                "; run knot check for details")))
-                    {:kind :ambiguous :input input :candidates uniq}))))
+  "Throw an `ex-info` reporting `input` matched each of `matches`, tickets
+   or documents. The message lists each candidate id once so the caller can
+   pick a longer prefix, says when several files hold one id, which no
+   prefix fixes, and names the path of each candidate that is an
+   unparseable file (one carrying `::unparseable`) as a `noun` file,
+   \"ticket\" by default."
+  ([input matches] (ambiguous! input matches "ticket"))
+  ([input matches noun]
+   (let [ids  (mapv #(get-in % [:frontmatter :id]) matches)
+         uniq (vec (distinct ids))
+         held (for [id uniq
+                    :let [n (count (filter #{id} ids))]
+                    :when (< 1 n)]
+                (str n " files hold " id))
+         bad  (keep ::unparseable matches)]
+     (throw (ex-info (str "ambiguous id " input ": "
+                          (str/join ", " uniq)
+                          (when (seq held)
+                            (str " (" (str/join ", " held) "; knot check lists them)"))
+                          (when (seq bad)
+                            (str "; unparseable " noun " file " (str/join ", " bad)
+                                 "; run knot check for details")))
+                     {:kind :ambiguous :input input :candidates uniq})))))
 
 (defn- not-found!
   "Throw an `ex-info` reporting that no ticket matched `input`. The message
@@ -920,21 +922,41 @@
    The third layer takes an optional owning ticket: with one, an exact title
    match within that ticket resolves, and two documents sharing a title there
    are ambiguous rather than first-match. Without one a title is not a
-   selector at all — a title is unique to nothing on its own.
+   selector at all: a title is unique to nothing on its own.
 
-   Throws `ex-info` with `:kind :not-found` or `:kind :ambiguous`."
+   An unparseable document file, one whose frontmatter does not parse or
+   holds no keys, still competes at the id layers under the document id
+   its filename carries: with other matches the input is ambiguous, and as
+   the only match it throws the file's parse error. One whose filename
+   carries no document id is skipped, and none competes at the title layer.
+
+   Throws `ex-info` with `:kind :not-found` or `:kind :ambiguous`, or the
+   parse error of an unparseable file that is the only match."
   ([docs-root input]
    (resolve-doc docs-root input nil))
   ([docs-root input ticket-id]
-   (let [all   (load-all-docs docs-root)
+   (let [root  (fs/path docs-root)
+         all   (if-not (fs/directory? root)
+                 []
+                 (->> (fs/glob root corpus-glob)
+                      (sort-by str)
+                      (into [] (keep (fn [p]
+                                       (let [{d :ticket} (parse-file-reporting p)
+                                             fid         (doc/id-of (str (fs/file-name p)))]
+                                         (cond
+                                           d   (assoc d
+                                                      :path      (str p)
+                                                      :owner-dir (str (fs/file-name (fs/parent p))))
+                                           fid {:frontmatter {:id fid} ::unparseable (str p)})))))))
          by    (fn [pred] (vec (filter pred all)))
          id-of (fn [d] (get-in d [:frontmatter :id]))
+         one   (fn [d] (if-let [bad (::unparseable d)] (parse-file bad) d))
          exact (by #(= input (id-of %)))]
      (if (= 1 (count exact))
-       (first exact)
+       (one (first exact))
        (let [pre (by #(doc-id-prefix-match? input (id-of %)))]
          (case (count pre)
-           1 (first pre)
+           1 (one (first pre))
            0 (let [by-title (if ticket-id
                               (by #(and (= ticket-id (get-in % [:frontmatter :ticket]))
                                         (= input (get-in % [:frontmatter :title]))))
@@ -942,8 +964,8 @@
                (case (count by-title)
                  1 (first by-title)
                  0 (doc-not-found! input)
-                 (ambiguous! input by-title)))
-           (ambiguous! input pre)))))))
+                 (ambiguous! input by-title "document")))
+           (ambiguous! input pre "document")))))))
 
 (defn resolve-doc-by-type
   "Resolve the single document of `type` owned by `owner-id`.

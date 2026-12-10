@@ -1176,6 +1176,55 @@
                    (catch clojure.lang.ExceptionInfo ex ex))]
         (is (= :not-found (:kind (ex-data e))))))))
 
+(deftest resolve-doc-counts-an-unparseable-file-as-a-candidate-test
+  ;; An unparseable document file still competes under its filename id, so
+  ;; an ambiguous selector cannot become unique by leaving it out. Ids are
+  ;; lowercase here, unlike in resolve-doc-layers-test: an unparseable file
+  ;; competes only when its filename matches the document id pattern.
+  (let [corrupt "---\nid: [unclosed\ntitle: : :\n---\nbody\n"
+        thrown  (fn [tmp input]
+                  (try (store/resolve-doc (droot tmp) input)
+                       nil
+                       (catch Exception ex ex)))]
+    (doseq [[label text] [["broken YAML" corrupt] ["no frontmatter keys" ""]]]
+      (testing (str "a partial id matching a healthy document and one with " label " is ambiguous")
+        (with-tmp tmp
+          (plant-doc! tmp ".tickets" (mkrec "kno-01a-daaaa" "kno-01a" "Design" "spec" "a"))
+          (let [bad (plant-doc! tmp ".tickets" (mkrec "kno-01a-dabbb" "kno-01a" "Rollout" "plan" "b"))]
+            (spit bad text)
+            (doseq [input ["kno-01a-da" "kno-01-d"]]
+              (let [e (thrown tmp input)]
+                (is (= :ambiguous (:kind (ex-data e))) input)
+                (is (= #{"kno-01a-daaaa" "kno-01a-dabbb"} (set (:candidates (ex-data e))))
+                    input)
+                (is (str/includes? (str (ex-message e))
+                                   (str "unparseable document file " bad))
+                    (str input ": the message names the unparseable file"))))))))
+
+    (doseq [[label text message] [["broken YAML" corrupt "while parsing"]
+                                  ["no frontmatter keys" "" "no frontmatter keys"]]]
+      (testing (str "an id matching only a file with " label " fails with its parse error")
+        (with-tmp tmp
+          (plant-doc! tmp ".tickets" (mkrec "kno-01a-daaaa" "kno-01a" "Design" "spec" "a"))
+          (spit (plant-doc! tmp ".tickets" (mkrec "kno-01a-dbbbb" "kno-01a" "Rollout" "plan" "b"))
+                text)
+          (doseq [input ["kno-01a-dbbbb" "kno-01a-db"]]
+            (let [e (thrown tmp input)]
+              (is (str/includes? (str (ex-message e)) message)
+                  (str input ": the parse error, not document not found")))))))
+
+    (testing "an unparseable file the selector cannot match is still skipped"
+      (with-tmp tmp
+        (plant-doc! tmp ".tickets" (mkrec "kno-01a-daaaa" "kno-01a" "Design" "spec" "a"))
+        (spit (plant-doc! tmp ".tickets" (mkrec "kno-01b-dzzzz" "kno-01b" "Other" "spec" "z"))
+              corrupt)
+        (spit (str (fs/path tmp ".tickets" "docs" "kno-01a" "notes--x.md")) corrupt)
+        (is (= "kno-01a-daaaa"
+               (get-in (store/resolve-doc (droot tmp) "kno-01a-d") [:frontmatter :id])))
+        (is (= "kno-01a-daaaa"
+               (get-in (store/resolve-doc (droot tmp) "Design" "kno-01a") [:frontmatter :id]))
+            "the title layer resolves past an unparseable file")))))
+
 (deftest resolve-doc-refuses-a-duplicate-title-test
   (testing "two documents sharing a title under one ticket are ambiguous, not first-match"
     (with-tmp tmp
