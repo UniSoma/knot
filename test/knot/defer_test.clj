@@ -180,6 +180,46 @@
       (is (some? (refusal #(cli/defer-cmd (ctx tmp) {:ids [a parent]}))))
       (is (= before (snapshot tmp))))))
 
+(deftest moves-locate-every-file-before-writing-any-test
+  (let [file-of  (fn [root id] (str (store/ticket-file root ".tickets" id)))
+        misname! (fn [root id name]
+                   (fs/move (file-of root id) (str (fs/path root ".tickets" name))))
+        archive! (fn [root id]
+                   (let [dir (fs/path root ".tickets" "archive")]
+                     (fs/create-dirs dir)
+                     (fs/copy (file-of root id) dir)))
+        refused  (fn [label kind root f]
+                   (let [before (snapshot root)
+                         e      (refusal f)]
+                     (is (= kind (:kind (ex-data e))) label)
+                     (is (= before (snapshot root)) (str label ": nothing written"))))]
+    (testing "a misnamed descendant refuses defer and status"
+      (doseq [[label f] [["defer"  #(cli/defer-cmd %1 {:ids [%2]})]
+                         ["status" #(cli/status-cmd %1 {:id %2 :status "deferred"})]]]
+        (with-tmp tmp
+          (let [p (mk! tmp "P") c (mk! tmp "C" {:parent p})]
+            (misname! tmp c "notes.md")
+            (refused label :misnamed-ticket-file tmp #(f (ctx tmp) p))))))
+    (testing "a descendant held live and in the archive refuses update --status"
+      (with-tmp tmp
+        (let [p (mk! tmp "P") c (mk! tmp "C" {:parent p})]
+          (archive! tmp c)
+          (refused "update --status" :duplicate-id tmp
+                   #(cli/update-cmd (ctx tmp) {:id p :status "deferred"})))))
+    (testing "a descendant misnamed after the defer refuses undefer"
+      (with-tmp tmp
+        (let [p (mk! tmp "P") c (mk! tmp "C" {:parent p})]
+          (cli/defer-cmd (ctx tmp) {:ids [p]})
+          (misname! tmp c "notes.md")
+          (refused "undefer" :misnamed-ticket-file tmp
+                   #(cli/undefer-cmd (ctx tmp) {:ids [p]})))))
+    (testing "a misnamed second id refuses defer before the first is written"
+      (with-tmp tmp
+        (let [a (mk! tmp "A") b (mk! tmp "B")]
+          (misname! tmp b "bee.md")
+          (refused "defer A B" :misnamed-ticket-file tmp
+                   #(cli/defer-cmd (ctx tmp) {:ids [a b] :json? true})))))))
+
 (deftest undefer-refuses-a-ticket-that-is-not-deferred-test
   (with-tmp tmp
     (let [a      (mk! tmp "A")

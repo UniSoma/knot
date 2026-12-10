@@ -636,9 +636,11 @@
    live descendant not already deferred; a move from the deferred status
    to the intake status carries every deferred descendant back. Throws
    before anything is written when a live descendant is in the active
-   status, or when the required-documents gate refuses a descendant."
-  [{:keys [active-status terminal-statuses deferred-status
-           required-docs docs-root] :as resolved}
+   status, when the required-documents gate refuses a descendant, or
+   when a descendant's file is not named for its id or more than one
+   file holds it (`store/ticket-file`)."
+  [{:keys [project-root tickets-dir active-status terminal-statuses
+           deferred-status required-docs docs-root] :as resolved}
    ticket source target all-tickets {:keys [force? summary]}]
   (let [direction (cascade-direction resolved source target)
         into?     (= :into direction)]
@@ -670,6 +672,8 @@
             :terminal-statuses terminal-statuses
             :force?            force?
             :summary           summary}))
+        (doseq [d moved]
+          (store/ticket-file project-root tickets-dir (get-in d [:frontmatter :id])))
         (mapv #(assoc-in % [:frontmatter :status] target) moved)))))
 
 (defn- save-cascade!
@@ -683,10 +687,14 @@
   "Run every check a transition of `loaded` to `(:status opts)` makes
    (the claim, the three gates and the deferral cascade) and return the
    writes it needs as `{:full-id :ticket :cascade}`, writing nothing.
+   It locates the file of every ticket those writes touch
+   (`store/ticket-file`), so a misnamed file or a duplicate id refuses
+   here rather than partway through the writes.
    `(:summary opts)` or `(:note opts)`, when non-blank, is appended as a
    note. Ahead of the gates, it refuses that note when the note fails
    add-note's section checks or the stored body ends inside an open fence."
-  [{:keys [active-status terminal-statuses docs-root required-docs now] :as resolved}
+  [{:keys [project-root tickets-dir active-status terminal-statuses docs-root
+           required-docs now] :as resolved}
    loaded {:keys [status summary force? assignee note] :as opts}]
   (guard-unassigned! loaded opts)
   (let [text     (some #(when-not (str/blank? (or % "")) (str/trim %))
@@ -743,6 +751,7 @@
                                            :force?            force?
                                            :summary           summary})
         cascade  (plan-cascade resolved loaded source status @all opts)
+        _        (store/ticket-file project-root tickets-dir full-id)
         new-fm   (cond-> (assoc (:frontmatter loaded) :status status)
                    (contains? opts :assignee)
                    (clear-when :assignee str/blank? assignee)
