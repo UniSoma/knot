@@ -419,7 +419,25 @@
           (is (= (remove #{"kno-0150"} ids)
                  (mapv #(get-in % [:frontmatter :id]) loaded)))
           (is (= 1 (count (filter #(str/includes? % "kno-0150.md")
-                                  (str/split-lines (str err)))))))))))
+                                  (str/split-lines (str err))))))))))
+
+  (testing "load-all-strict throws naming every unparseable file, and warns about none"
+    (with-tmp tmp
+      (doseq [id ["kno-0001" "kno-0002"]]
+        (store/save! tmp ".tickets" id "" (mk-ticket id "open") save-opts))
+      (is (= ["kno-0001" "kno-0002"]
+             (mapv #(get-in % [:frontmatter :id]) (store/load-all-strict tmp ".tickets"))))
+      (spit (str (fs/path tmp ".tickets" "kno-0003.md")) "---\nid: [unclosed\n---\n")
+      (spit (str (fs/path tmp ".tickets" "notes.md")) "---\ntitle: [x\n---\n")
+      (let [err (java.io.StringWriter.)
+            e   (binding [*err* err]
+                  (try (store/load-all-strict tmp ".tickets") nil
+                       (catch clojure.lang.ExceptionInfo e e)))]
+        (is (= :unparseable-tickets (:kind (ex-data e))))
+        (is (= ["kno-0003.md" "notes.md"]
+               (mapv #(str (fs/file-name %)) (:paths (ex-data e)))))
+        (is (str/includes? (ex-message e) "knot check"))
+        (is (= "" (str err)))))))
 
 (deftest load-one-finds-archived-test
   (testing "load-one resolves an id whose file lives under archive/"

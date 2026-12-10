@@ -602,6 +602,33 @@
                  (into seen (map tid kids))
                  (into out kids)))))))
 
+(defn- cascade-direction
+  "`:into` for a move from `source` to `target` that enters the deferred
+   status, `:out` for one that leaves it for the intake status, else nil:
+   the moves that carry a ticket's descendants with it (ADR 0023)."
+  [{:keys [statuses active-status terminal-statuses deferred-status]} source target]
+  (cond
+    (not deferred-status) nil
+    (and (= target deferred-status) (not= source deferred-status)) :into
+    (and (= source deferred-status)
+         (= target (config/first-intake-status statuses active-status
+                                               terminal-statuses deferred-status)))
+    :out))
+
+(defn- move-corpus
+  "Every ticket, for the checks a move from `source` to `target` runs. A
+   move into a terminal status or the active status, or one that cascades,
+   reads it through `store/load-all-strict`, so it throws while any ticket
+   file does not parse: its open-children gate and cascade must not pass
+   over a ticket they could not read. Any other move skips such a file."
+  [{:keys [project-root tickets-dir active-status terminal-statuses] :as resolved}
+   source target]
+  (if (or (contains? (set terminal-statuses) target)
+          (= target active-status)
+          (cascade-direction resolved source target))
+    (store/load-all-strict project-root tickets-dir)
+    (store/load-all project-root tickets-dir)))
+
 (defn- plan-cascade
   "The descendants that `ticket`'s move from `source` to `target`
    carries with it (ADR 0023), each with its new status, or nil when the
@@ -610,16 +637,12 @@
    to the intake status carries every deferred descendant back. Throws
    before anything is written when a live descendant is in the active
    status, or when the required-documents gate refuses a descendant."
-  [{:keys [statuses active-status terminal-statuses deferred-status
-           required-docs docs-root]}
+  [{:keys [active-status terminal-statuses deferred-status
+           required-docs docs-root] :as resolved}
    ticket source target all-tickets {:keys [force? summary]}]
-  (let [intake (config/first-intake-status statuses active-status terminal-statuses
-                                           deferred-status)
-        into?  (and deferred-status (= target deferred-status)
-                    (not= source deferred-status))
-        out?   (and deferred-status (= source deferred-status)
-                    (= target intake))]
-    (when (or into? out?)
+  (let [direction (cascade-direction resolved source target)
+        into?     (= :into direction)]
+    (when direction
       (let [id     (get-in ticket [:frontmatter :id])
             status #(get-in % [:frontmatter :status])
             desc   (live-descendants all-tickets id terminal-statuses)
@@ -663,8 +686,7 @@
    `(:summary opts)` or `(:note opts)`, when non-blank, is appended as a
    note. Ahead of the gates, it refuses that note when the note fails
    add-note's section checks or the stored body ends inside an open fence."
-  [{:keys [project-root tickets-dir active-status terminal-statuses
-           docs-root required-docs now] :as resolved}
+  [{:keys [active-status terminal-statuses docs-root required-docs now] :as resolved}
    loaded {:keys [status summary force? assignee note] :as opts}]
   (guard-unassigned! loaded opts)
   (let [text     (some #(when-not (str/blank? (or % "")) (str/trim %))
@@ -675,7 +697,7 @@
         full-id  (get-in loaded [:frontmatter :id])
         source   (get-in loaded [:frontmatter :status])
         ac       (get-in loaded [:frontmatter :acceptance])
-        all      (delay (store/load-all project-root tickets-dir))
+        all      (delay (move-corpus resolved source status))
         bypass?  (= :bypass
                     (gate-acceptance! {:source            source
                                        :target            status
@@ -788,6 +810,10 @@
    status, also writes the live descendants it carries down `:parent`
    (`plan-cascade`), and throws before any write while a descendant is
    in the active status.
+
+   A move into a terminal status or the active status, or one that
+   cascades, throws `:unparseable-tickets` before any write while any
+   ticket file does not parse (`move-corpus`).
 
    A target not listed in `:statuses` throws before any file is written.
 
@@ -934,7 +960,9 @@
    in verbatim — broken refs are tolerated and surface as `[missing]`
    markers at render time. Idempotent on the deps list. Runs cycle
    detection on the would-be graph before persisting; throws `ex-info`
-   with `:cycle` data when the edge would close a cycle.
+   with `:cycle` data when the edge would close a cycle, and with
+   `:kind :unparseable-tickets` while any ticket file does not parse,
+   writing nothing either way.
 
    With `:json? true`, returns a v0.3 success-envelope JSON string
    wrapping the post-mutation `from` ticket under `:data` instead of
@@ -946,10 +974,10 @@
       (let [from-id       (get-in loaded [:frontmatter :id])
             to-id         (store/try-resolve-id project-root tickets-dir to)
             existing-deps (vec (or (get-in loaded [:frontmatter :deps]) []))
-            already?      (some #{to-id} existing-deps)]
+            already?      (some #{to-id} existing-deps)
+            tickets       (store/load-all-strict project-root tickets-dir)]
         (when-not already?
-          (let [tickets (store/load-all project-root tickets-dir)
-                cycle   (query/would-create-cycle? tickets from-id to-id)]
+          (let [cycle (query/would-create-cycle? tickets from-id to-id)]
             (when cycle
               (throw (ex-info (str "cycle detected: "
                                    (format-cycle-path cycle))
@@ -1094,6 +1122,8 @@
    writing nothing, when the ticket's file is not named for its id or more
    than one file holds it; a referrer that throws the same way stops a
    cascade, keeping the referrers already rewritten and the target.
+   Throws `:unparseable-tickets`, writing nothing, while any ticket file
+   does not parse, since the referrer check must read every ticket.
    Without `:cascade?`, refuses (throws `:has-incoming-refs`) when any
    other ticket — live or archived — names this id in `:parent`, `:deps`, or `:links`, or when
    the target owns any documents; the ex-data carries `:referrers` and
@@ -1125,7 +1155,7 @@
         full-id  (get-in loaded [:frontmatter :id])
         ;; Located before any referrer is rewritten, so a refusal writes nothing.
         path     (store/ticket-file project-root tickets-dir full-id)
-        all      (store/load-all project-root tickets-dir)
+        all      (store/load-all-strict project-root tickets-dir)
         refs     (incoming-refs all full-id)
         ;; Filter by the `ticket` field: a misfiled document is not this ticket's.
         docs     (query/documents-for
@@ -1542,7 +1572,10 @@
    the v0.3 acceptance gate fires *after* AC mutations so
    `--ac \"last\" --done --status closed` works in one shot. A
    `:status` move into the deferred status, or from it back to the
-   intake status, cascades as in `status-cmd`. A non-blank `:summary`
+   intake status, cascades as in `status-cmd`. A `:status` move into a
+   terminal status or the active status, or one that cascades, throws
+   `:unparseable-tickets` before any write while any ticket file does
+   not parse (`move-corpus`). A non-blank `:summary`
    with `:status` takes add-note's section checks. On a ticket whose
    body ends inside an open fence, `:description`, `:design` and that
    summary without `:body` throw before any write.
@@ -1608,7 +1641,7 @@
                          (apply-ac-removes opts))
             target   (if (contains? opts :status) (:status opts) source)
             ac*      (:acceptance fm*)
-            all      (delay (store/load-all project-root tickets-dir))
+            all      (delay (move-corpus resolved source target))
             bypass?  (when (contains? opts :status)
                        (= :bypass
                           (gate-acceptance!

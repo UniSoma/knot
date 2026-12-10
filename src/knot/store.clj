@@ -434,6 +434,22 @@
     {:tickets      (into [] (keep :ticket) results)
      :parse-errors (into [] (keep :error) results)}))
 
+(defn load-all-strict
+  "Load every ticket file as `load-all` does, for a check that must see
+   every ticket: throws `ex-info` with `:kind :unparseable-tickets` and
+   `:paths` when any file does not parse, instead of skipping it, and
+   warns about none."
+  [project-root tickets-dir]
+  (let [{:keys [tickets parse-errors]} (load-all-reporting project-root tickets-dir)
+        paths                          (mapv :path parse-errors)
+        n                              (count paths)]
+    (when (pos? n)
+      (throw (ex-info (str n " ticket file" (if (= 1 n) " fails" "s fail")
+                           " to parse, so this command can't check every ticket: "
+                           (str/join ", " paths) "; run knot check for details")
+                      {:kind :unparseable-tickets :paths paths})))
+    tickets))
+
 (defn- id-suffix
   "Return the post-prefix ULID portion of a ticket id (everything after
    the first `-`), or nil when the id is malformed/missing."

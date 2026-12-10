@@ -1736,11 +1736,12 @@
           (is (string? (get-in data [:project :config_error]))))))))
 
 (deftest unparseable-ticket-skipped-end-to-end-test
-  ;; One unparseable ticket file must not take down commands about other
-  ;; tickets: they skip it, warn once naming it when they read it, and
-  ;; print what they would print with the file removed.
-  ;; Each command runs in two copies of one project, the second without
-  ;; the bad file, and the stdouts are compared with each root masked.
+  ;; One unparseable ticket file must not take down reads and plain edits
+  ;; of other tickets: they skip it, warn once naming it when they read it,
+  ;; and print what they would print with the file removed. A write that
+  ;; must read every ticket to decide refuses instead.
+  ;; Each skipping command runs in two copies of one project, the second
+  ;; without the bad file, and the stdouts are compared with each root masked.
   (let [bad-text "---\nid: kno-01zzzzzzzzzz\ntitle: [broken\n---\nbody\n"
         seed!    (fn [tmp bad-name]
                    (run-knot tmp "init" "--prefix" "kno")
@@ -1768,18 +1769,45 @@
                      (when expect-warning?
                        (is (= 1 (count (warnings (:err d) bad-name)))
                            (str label " err=" (:err d))))))]
-    (testing "a file named for an id: commands skip it, and each that reads the corpus warns once"
+    (testing "a file named for an id: reads and plain edits skip it, and each that reads the corpus warns once"
       (with-tmp tmp
         (let [bad "kno-01zzzzzzzzzz--broken.md"
               {[a b c] :ids :as p} (seed! tmp bad)]
           (doseq [args [["ls"] ["ls" "--json"] ["ready"] ["ready" "--json"]
                         ["blocked"] ["closed"] ["show" a] ["show" a "--json"]
                         ["dep" "tree" a] ["dep" "tree" a "--json"]
-                        ["dep" a b] ["undep" a b]
-                        ["start" a] ["status" a "open"] ["close" a] ["reopen" a]
-                        ["defer" a] ["update" a "--status" "open"]
-                        ["delete" c]]]
+                        ["undep" a b] ["status" a "open"] ["reopen" a]
+                        ["update" a "--status" "open"]]]
             (compare! p bad (not= "undep" (first args)) args)))))
+
+    (testing "a write that must read every ticket refuses, names the file and writes nothing"
+      (doseq [bad ["kno-01zzzzzzzzzz--broken.md" "broken.md"]]
+        (with-tmp tmp
+          (let [{[a b c] :ids :keys [dirty]} (seed! tmp bad)
+                bad-path (fs/path dirty ".tickets" bad)
+                aside    (fs/path dirty "aside.md")
+                _        (fs/move bad-path aside)
+                _        (run-knot dirty "defer" b)
+                _        (fs/move aside bad-path)
+                snapshot #(mapv (fn [f] [(str f) (slurp (str f))])
+                                (sort (fs/glob dirty ".tickets/**.md")))
+                before   (snapshot)]
+            (doseq [args [["dep" a c] ["start" a] ["close" a] ["status" a "closed"]
+                          ["update" a "--status" "in_progress"]
+                          ["update" a "--status" "closed"] ["defer" a] ["defer" a c]
+                          ["undefer" b] ["reopen" b] ["status" b "open"]
+                          ["delete" c] ["delete" c "--cascade"]]]
+              (let [r     (apply run-knot dirty args)
+                    label (str bad ": " (str/join " " args))]
+                (is (= 1 (:exit r)) (str label " out=" (:out r) " err=" (:err r)))
+                (is (str/includes? (:err r) bad) (str label " err=" (:err r)))
+                (is (str/includes? (:err r) "knot check") (str label " err=" (:err r)))
+                (is (= before (snapshot)) (str label ": no ticket file changes"))))
+            (let [r   (run-knot dirty "close" a "--json")
+                  env (json/parse-string (str/trim (:out r)) true)]
+              (is (= 1 (:exit r)))
+              (is (= "invalid_argument" (get-in env [:error :code])) (:out r))
+              (is (str/includes? (get-in env [:error :message]) bad) (:out r)))))))
 
     (testing "a file not named for an id: commands that resolve an id skip it and warn once"
       (with-tmp tmp
@@ -1838,6 +1866,35 @@
               prime (run-knot dirty "prime" "--parent" a)]
           (is (zero? (:exit prime)))
           (is (empty? (warnings (:err prime) "broken.md")) (:err prime)))))))
+
+(deftest write-over-unparseable-ticket-refuses-end-to-end-test
+  ;; A write that certifies an absence (no open child, no referrer) must
+  ;; not certify it over a ticket file it could not read.
+  (testing "close refuses an in-progress parent whose child's file does not parse"
+    (with-tmp tmp
+      (run-knot tmp "init" "--prefix" "kno")
+      (let [p      (id-of-create (:out (run-knot tmp "create" "Parent")))
+            c-path (str/trim (:out (run-knot tmp "create" "Child" "--parent" p)))
+            _      (run-knot tmp "start" p "--force")
+            _      (spit c-path (str "---\nid: [x\nparent: " p "\n---\n"))
+            before (mapv (comp slurp str) (sort (fs/glob tmp ".tickets/**.md")))
+            r      (run-knot tmp "close" p)]
+        (is (= 1 (:exit r)) (:err r))
+        (is (str/includes? (:err r) (str (fs/file-name c-path))) (:err r))
+        (is (= before (mapv (comp slurp str) (sort (fs/glob tmp ".tickets/**.md"))))
+            "the parent stays live and unchanged"))))
+  (testing "delete refuses a ticket an unparseable ticket depends on"
+    (with-tmp tmp
+      (run-knot tmp "init" "--prefix" "kno")
+      (let [x      (id-of-create (:out (run-knot tmp "create" "X")))
+            y-path (str/trim (:out (run-knot tmp "create" "Y" "--dep" x)))
+            _      (spit y-path (str/replace (slurp y-path) #"(?m)^id: .*$" "id: [broken"))
+            before (mapv (comp slurp str) (sort (fs/glob tmp ".tickets/**.md")))
+            r      (run-knot tmp "delete" x)]
+        (is (= 1 (:exit r)) (:err r))
+        (is (str/includes? (:err r) (str (fs/file-name y-path))) (:err r))
+        (is (= before (mapv (comp slurp str) (sort (fs/glob tmp ".tickets/**.md"))))
+            "X is not deleted")))))
 
 (deftest prime-parent-filter-end-to-end-test
   (testing "prime --parent scopes the primer to the direct children of the resolved id"
