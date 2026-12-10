@@ -7259,7 +7259,10 @@ Restart the daemon.
 
   (doseq [[cmd run] [["close --summary" #(cli/close-cmd %1 {:id %2 :summary "done"})]
                      ["status --summary" #(cli/status-cmd %1 {:id %2 :status "closed" :summary "done"})]
-                     ["defer --summary" #(cli/defer-cmd %1 {:ids [%2] :summary "later"})]]]
+                     ["defer --summary" #(cli/defer-cmd %1 {:ids [%2] :summary "later"})]
+                     ["update --status <terminal> --summary"
+                      #(cli/update-cmd %1 {:id %2 :status "closed" :summary "done"})]
+                     ["add-note" #(cli/add-note-cmd %1 {:id %2 :text "a note"})]]]
     (testing (str cmd " names the remedy for a stored open fence")
       (with-tmp tmp
         (let [[_ id] (open-fence-ticket! tmp)]

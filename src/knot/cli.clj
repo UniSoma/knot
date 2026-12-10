@@ -56,6 +56,9 @@
       ""
       (str/join "\n" sections))))
 
+(def ^:private stored-fence-remedy
+  "Close a stored fence with `knot update --body` or `knot edit`.")
+
 (defn- validate-closed-fences!
   "Refuse `content` when it ends with a fenced code block still open,
    which would swallow every section after it. `label` names the
@@ -705,8 +708,7 @@
         _        (when text
                    (validate-section-fragment! "--summary" text)
                    (validate-closed-fences!
-                    "the ticket body" (:body loaded)
-                    "Close a stored fence with `knot update --body` or `knot edit`."))
+                    "the ticket body" (:body loaded) stored-fence-remedy))
         full-id  (get-in loaded [:frontmatter :id])
         source   (get-in loaded [:frontmatter :status])
         ac       (get-in loaded [:frontmatter :acceptance])
@@ -1287,7 +1289,8 @@
             content  (resolve-note-content opts ctx-line)]
         (validate-section-fragment! "note content" (some-> content str/trim))
         (when-not (str/blank? content)
-          (validate-closed-fences! "the ticket body" (:body loaded))
+          (validate-closed-fences! "the ticket body" (:body loaded)
+                                   stored-fence-remedy)
           (let [trimmed (str/trim content)
                 body*   (ticket/append-note (:body loaded) now trimmed)
                 ticket* (assoc loaded :body body*)
@@ -1649,11 +1652,13 @@
     (when-let [loaded (resolve-or-nil project-root tickets-dir (:id opts))]
       (guard-unassigned! loaded opts)
       (when (or (contains? opts :description)
-                (contains? opts :design)
-                (and (contains? opts :status)
-                     (not (contains? opts :body))
-                     (not (str/blank? (or (:summary opts) "")))))
+                (contains? opts :design))
         (validate-closed-fences! "the ticket body" (:body loaded)))
+      (when (and (contains? opts :status)
+                 (not (contains? opts :body))
+                 (not (str/blank? (or (:summary opts) ""))))
+        (validate-closed-fences! "the ticket body" (:body loaded)
+                                 stored-fence-remedy))
       (let [full-id  (get-in loaded [:frontmatter :id])
             source   (get-in loaded [:frontmatter :status])
             fm*      (-> (:frontmatter loaded)
