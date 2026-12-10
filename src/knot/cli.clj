@@ -918,18 +918,27 @@
    non-blank, is recorded as a note on each named ticket. Every id and
    every descendant is checked before the first write, so a refused call
    writes nothing. A ticket already deferred is saved again, with the
-   note, rather than refused. Throws `:deferral-off` when the project has
-   no deferred status. Returns the saved paths, or under `:json?` an
-   envelope holding the named tickets."
+   note, rather than refused. A named ticket in a terminal status is an
+   `invalid_argument` refusal: reopen it first. Throws `:deferral-off`
+   when the project has no deferred status. Returns the saved paths, or
+   under `:json?` an envelope holding the named tickets."
   [ctx {:keys [ids summary json?]}]
-  (let [{:keys [project-root tickets-dir deferred-status] :as resolved}
+  (let [{:keys [project-root tickets-dir terminal-statuses deferred-status]
+         :as resolved}
         (resolve-ctx ctx)
         _      (require-deferral! resolved "defer")
         loaded (mapv #(store/resolve-id project-root tickets-dir %) ids)
-        plans  (mapv #(plan-status resolved % {:status deferred-status
-                                               :note   summary})
-                     loaded)]
-    (run-plans! resolved plans json?)))
+        terminal? (set terminal-statuses)]
+    (doseq [t loaded
+            :let [{:keys [id status]} (:frontmatter t)]
+            :when (terminal? status)]
+      (throw (ex-info (str id " is closed; reopen it first")
+                      {:invalid-argument :terminal :id id})))
+    (run-plans! resolved
+                (mapv #(plan-status resolved % {:status deferred-status
+                                                :note   summary})
+                      loaded)
+                json?)))
 
 (defn undefer-cmd
   "Move every ticket in `(:ids opts)` (full or partial) from the deferred

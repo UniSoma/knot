@@ -231,6 +231,23 @@
       (is (= :not-deferred (:invalid-argument (ex-data e))))
       (is (= before (snapshot tmp))))))
 
+(deftest defer-refuses-a-ticket-in-a-terminal-status-test
+  (with-tmp tmp
+    (let [ov     {:statuses          ["open" "in_progress" "deferred" "closed" "wontfix"]
+                  :terminal-statuses #{"closed" "wontfix"}}
+          a      (mk! tmp "A" {} ov)
+          b      (mk! tmp "B" {} ov)
+          c      (mk! tmp "C" {} ov)
+          _      (cli/close-cmd (ctx tmp ov) {:id a})
+          _      (cli/status-cmd (ctx tmp ov) {:id b :status "wontfix"})
+          before (snapshot tmp)]
+      (doseq [id [a b]]
+        (testing id
+          (let [e (refusal #(cli/defer-cmd (ctx tmp ov) {:ids [c id]}))]
+            (is (= :terminal (:invalid-argument (ex-data e))))
+            (is (= (str id " is closed; reopen it first") (ex-message e))))))
+      (is (= before (snapshot tmp))))))
+
 (deftest defer-and-undefer-test
   (with-tmp tmp
     (let [a (mk! tmp "A")

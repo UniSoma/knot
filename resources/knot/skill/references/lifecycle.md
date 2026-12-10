@@ -53,7 +53,8 @@ A move into the deferred status cascades down `:parent` to every live descendant
 `status <id> deferred` or `update --status deferred`. A move from the deferred status back to the intake status
 (`undefer`, `reopen`, `status`, `update --status`) cascades back, and brings along a descendant that had been deferred
 on its own beforehand. `:deps` and `:links` are never followed. The cascade is refused, and nothing is written, while
-any descendant sits in the active status; `defer` and `undefer` check every id before the first write.
+any descendant sits in the active status; `defer` and `undefer` check every id before the first write. `defer` refuses
+a ticket in a terminal status: reopen it first.
 
 Two moves out of the deferred status never cascade: `start`, and `close`, which the gates treat as intake → terminal,
 so the acceptance gate skips it. A child started this way, a hand edit, `create --parent` under a deferred umbrella and

@@ -424,6 +424,7 @@
                   {:name :json :coerce :boolean :desc "Emit a JSON envelope (array of the named tickets) instead of saved paths."}]
     :notes       ["Deferring an umbrella defers every live descendant down :parent, never through :deps or :links."
                   "The move is refused, and nothing is written, while any descendant is in the active status. Every id is checked before the first write."
+                  "A ticket in a terminal status is refused with invalid_argument, and nothing is written; reopen it first."
                   "A deferred ticket stays live. What it still does, and which views hide it: `knot help lifecycle`."
                   "Refused with invalid_argument when the project has no deferred status; to turn deferral on, list \"deferred\" in :statuses in .knot.edn, not terminal and after the intake status, and drop any :deferred-status nil. `knot info` reports it."
                   summary-fragment-note]
