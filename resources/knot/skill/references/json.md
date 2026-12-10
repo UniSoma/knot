@@ -290,7 +290,7 @@ its presence.
 | `invalid_priority`         | error    | Ticket `:priority` is not an integer in `0..4`.                                                           |
 | `terminal_outside_archive` | error    | Bidirectional: a terminal-status ticket outside `archive/`, or a non-terminal one inside it.              |
 | `missing_required_field`   | error    | Ticket or document frontmatter is missing a required key.                                                 |
-| `frontmatter_parse_error`  | error    | Ticket file has unparseable YAML frontmatter.                                                             |
+| `frontmatter_parse_error`  | error    | Ticket file has unparseable YAML frontmatter or no frontmatter keys (CRLF line endings, a byte-order mark). |
 | `filename_id_mismatch`     | error    | A ticket file is not named `<id>--<slug>.md` or `<id>.md` for its frontmatter id. Carries `path`.         |
 | `filename_not_id_shaped`   | warning  | A ticket file's `<id>` part is not shaped like a knot id (`notes.md`), so resolving any id reads every ticket. Carries `path`. |
 | `duplicate_id`             | error    | Two or more ticket files, live or archive, hold the same id; the message names every path.                |

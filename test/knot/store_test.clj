@@ -525,6 +525,23 @@
         (is (str/includes? (ex-message e) "knot check"))
         (is (= "" (str err)))))))
 
+(deftest parse-file-reporting-without-frontmatter-test
+  (testing "a file with no frontmatter keys is a parse error, not an empty ticket"
+    (with-tmp tmp
+      (let [good "---\nid: kno-0001\nstatus: open\n---\nbody\n"]
+        (doseq [[shape text] [["CRLF line endings" (str/replace good "\n" "\r\n")]
+                              ["a byte-order mark" (str "\uFEFF" good)]
+                              ["a leading blank line" (str "\n" good)]
+                              ["no content" ""]
+                              ["an empty block" "---\n\n---\nbody\n"]
+                              ["a block that is not a mapping" "---\n- a\n---\nbody\n"]]]
+          (let [path (str (fs/path tmp "kno-0001.md"))]
+            (spit path text)
+            (is (some? (:error (store/parse-file-reporting path))) shape)))
+        (let [path (str (fs/path tmp "kno-0001.md"))]
+          (spit path good)
+          (is (= "kno-0001" (get-in (store/parse-file-reporting path) [:ticket :frontmatter :id]))))))))
+
 (deftest load-one-finds-archived-test
   (testing "load-one resolves an id whose file lives under archive/"
     (with-tmp tmp

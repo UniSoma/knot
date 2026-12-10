@@ -39,9 +39,21 @@
   (contains? (or terminal-statuses #{}) status))
 
 (defn- parse-file
-  "Parse the ticket file at `path`."
+  "Parse the ticket or document file at `path`. Throws when its
+   frontmatter does not parse or holds no keys. A file with CRLF line
+   endings, a byte-order mark, a leading blank line or no content has no
+   fence `ticket/parse` recognises, so it holds no keys and throws too.
+   Read without the throw, such a file is a ticket or document with every
+   field missing, and a guard passes over it."
   [path]
-  (ticket/parse (slurp (str path))))
+  (let [parsed (ticket/parse (slurp (str path)))
+        fm     (:frontmatter parsed)]
+    (when-not (and (map? fm) (seq fm))
+      (throw (ex-info (str "no frontmatter keys found: the file must open with a --- line,"
+                           " hold YAML keys, close with another --- line,"
+                           " and use LF line endings with no byte-order mark")
+                      {:path (str path)})))
+    parsed))
 
 (defn- ticket-files
   "Every ticket file across the live tickets directory and its `archive/`
@@ -640,7 +652,8 @@
 (defn load-docs-for
   "Every document owned by `ticket-id`, ordered by filename, each annotated
    with its `:path`. An absent directory and an empty one are the same
-   answer: no documents.
+   answer: no documents. Throws when a document file's frontmatter does
+   not parse or holds no keys, as `parse-file` does.
 
    `:owner-dir` is deliberately absent, unlike `load-all-docs`: here the
    owner directory is the query, so it carries no information a caller
@@ -652,7 +665,7 @@
       (->> (fs/glob d "*.md")
            (sort-by (comp str fs/file-name))
            (mapv (fn [p]
-                   (assoc (ticket/parse (slurp (str p))) :path (str p))))))))
+                   (assoc (parse-file p) :path (str p))))))))
 
 (def corpus-glob
   "Every document file one owner directory down. The `--` slug separator

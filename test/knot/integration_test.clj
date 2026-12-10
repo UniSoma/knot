@@ -1896,6 +1896,46 @@
         (is (= before (mapv (comp slurp str) (sort (fs/glob tmp ".tickets/**.md"))))
             "X is not deleted")))))
 
+(deftest ticket-file-without-frontmatter-is-unparseable-end-to-end-test
+  ;; A file whose frontmatter knot cannot find must count as unparseable,
+  ;; not as a ticket with no fields that close's open-children check passes over.
+  (doseq [[shape mangle] [["CRLF line endings" #(str/replace % "\n" "\r\n")]
+                          ["a byte-order mark" #(str "\uFEFF" %)]
+                          ["a leading blank line" #(str "\n" %)]
+                          ["no content" (constantly "")]]]
+    (testing (str "close refuses a parent whose child's file has " shape)
+      (with-tmp tmp
+        (run-knot tmp "init" "--prefix" "kno")
+        (let [p      (id-of-create (:out (run-knot tmp "create" "Parent")))
+              c-path (str/trim (:out (run-knot tmp "create" "Child" "--parent" p)))
+              _      (run-knot tmp "start" p "--force")
+              _      (spit c-path (mangle (slurp c-path)))
+              files  #(mapv (comp slurp str) (sort (fs/glob tmp ".tickets/**.md")))
+              before (files)
+              r      (run-knot tmp "close" p)]
+          (is (= 1 (:exit r)) (str shape " err=" (:err r)))
+          (is (str/includes? (:err r) (str (fs/file-name c-path))) (:err r))
+          (is (= before (files)) "the parent stays live and unchanged")
+          (let [check (run-knot tmp "check")]
+            (is (= 1 (:exit check)) (:out check))
+            (is (str/includes? (:out check) "frontmatter_parse_error") (:out check)))
+          (let [env (json/parse-string (str/trim (:out (run-knot tmp "prime" "--json"))) true)]
+            (is (= [(str (fs/file-name c-path))]
+                   (mapv #(str (fs/file-name (:path %)))
+                         (get-in env [:data :project :parse_errors])))
+                (str env)))))))
+  (testing "delete refuses a ticket whose document file has CRLF line endings"
+    (with-tmp tmp
+      (run-knot tmp "init" "--prefix" "kno")
+      (let [x        (id-of-create (:out (run-knot tmp "create" "X")))
+            x-path   (str (first (fs/glob tmp (str ".tickets/" x "*.md"))))
+            doc-path (str/trim (:out (run-knot tmp "document" "add" x "--title" "Plan" "step one")))
+            _        (spit doc-path (str/replace (slurp doc-path) "\n" "\r\n"))
+            r        (run-knot tmp "delete" x)]
+        (is (= 1 (:exit r)) (str "out=" (:out r) " err=" (:err r)))
+        (is (fs/exists? x-path) "the ticket is not deleted")
+        (is (fs/exists? doc-path) "the document is not deleted")))))
+
 (deftest prime-parent-filter-end-to-end-test
   (testing "prime --parent scopes the primer to the direct children of the resolved id"
     (with-tmp tmp
